@@ -158,4 +158,18 @@ enum Formats {
         case .document: return documentTargets
         }
     }
+
+    /// 供系统文件选择器（.fileImporter）使用的可导入类型。
+    /// 关键修复：不能用 [.item]——真机上会导致"打开"按钮置灰、无法点击。
+    /// .data（public.data）是所有普通文件的超类，作为兜底覆盖任意扩展名。
+    static let importableContentTypes: [UTType] = {
+        let candidates: [UTType?] = [
+            .data, .image, .pdf, .movie, .audio, .text, .plainText, .commaSeparatedText,
+            UTType("org.openxmlformats.wordprocessingml.document"),   // docx
+            UTType("org.openxmlformats.spreadsheetml.sheet"),          // xlsx
+            UTType("org.openxmlformats.presentationml.presentation"),  // pptx
+            UTType("public.html")
+        ]
+        return candidates.compactMap { $0 }
+    }()
 }

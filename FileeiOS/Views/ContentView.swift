@@ -50,7 +50,7 @@ struct ContentView: View {
             }
             .fileImporter(
                 isPresented: $showFileImporter,
-                allowedContentTypes: [.item],
+                allowedContentTypes: Formats.importableContentTypes,
                 allowsMultipleSelection: true
             ) { result in
                 if case .success(let urls) = result { vm.addSources(urls) }
