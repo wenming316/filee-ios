@@ -59,8 +59,8 @@ struct SettingsView: View {
                         ForEach(AppSettings.Appearance.allCases) { Text($0.title).tag($0) }
                     }
                     ColorPicker("主题色", selection: Binding(
-                        get: { Color(hex: s.accentColorHex) },
-                        set: { s.accentColorHex = $0.toHex() }
+                        get: { Color(hex: store.settings.accentColorHex) },
+                        set: { store.settings.accentColorHex = $0.toHex() }
                     ))
                 }
 

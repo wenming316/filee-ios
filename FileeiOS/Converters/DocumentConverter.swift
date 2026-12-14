@@ -126,8 +126,9 @@ enum DocumentConverter {
             let data = try Data(contentsOf: source)
             return OOXMLParser.parse(data: data, mode: .html)
         case "txt", "md", "csv":
-            let text = String(data: try Data(contentsOf: source), encoding: .utf8)
-                ?? String(decoding: try Data(contentsOf: source), as: UTF8.self)
+            let rawData = try Data(contentsOf: source)
+            let text = String(data: rawData, encoding: .utf8)
+                ?? String(decoding: rawData, as: UTF8.self)
             var content = DocumentContent()
             content.paragraphs = text.components(separatedBy: .newlines)
             return content

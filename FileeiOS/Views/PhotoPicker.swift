@@ -31,11 +31,12 @@ struct PhotoPicker: UIViewControllerRepresentable {
             for result in results {
                 group.enter()
                 let provider = result.itemProvider
-                // 优先按 UTType 推断扩展名
-                let ext = provider.suggestedFilename.map { URL(fileURLWithPath: $0).pathExtension.lowercased() } ?? ""
+                // 按已注册的类型推断扩展名（suggestedFilename 在 iOS 不可用）
+                let typeId = provider.registeredTypeIdentifiers.first ?? ""
+                let ext = UTType(typeId)?.preferredFilenameExtension?.lowercased() ?? ""
                 let preferredEXT = ext.isEmpty ? "jpg" : ext
 
-                provider.loadFileRepresentation(forTypeIdentifier: UTType.data.identifier) { url, _ in
+                provider.loadFileRepresentation(forTypeIdentifier: typeId.isEmpty ? UTType.data.identifier : typeId) { url, _ in
                     defer { group.leave() }
                     guard let url else { return }
                     let temp = FileManager.default.temporaryDirectory

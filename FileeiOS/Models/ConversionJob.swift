@@ -21,7 +21,7 @@ struct ConversionJob: Identifiable, Equatable {
     let sourceURL: URL
     let sourceName: String
     let kind: MediaKind
-    let target: ConversionFormat
+    var target: ConversionFormat
     var status: JobStatus
     var outputURLs: [URL]
     var progress: Double

@@ -133,9 +133,9 @@ enum MediaConverter {
 
         let targetHeight: CGFloat = resize == .p720 ? 720 : 1080
         let scale = min(1, targetHeight / height)
-        let composition = AVVideoComposition(propertiesOf: asset)
-        composition.renderSize = CGSize(width: width * scale, height: height * scale)
-        return composition
+        guard let mutable = AVVideoComposition(propertiesOf: asset) as? AVMutableVideoComposition else { return nil }
+        mutable.renderSize = CGSize(width: width * scale, height: height * scale)
+        return mutable
     }
 
     private static func uniqueURL(dir: URL, base: String, suffix: String, ext: String) -> URL {
