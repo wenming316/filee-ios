@@ -3,7 +3,11 @@ on:
   workflow_dispatch:
 jobs:
   probe:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-13, macos-14, macos-15, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Hello
-        run: echo "runner-ok $(uname -s)"
+        run: echo "runner-ok ${{ matrix.os }} $(uname -m)"
