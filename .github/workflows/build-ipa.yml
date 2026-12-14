@@ -28,11 +28,9 @@ env:
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, macos-14, macos-13]
-    runs-on: ${{ matrix.os }}
+    # 免费账号 macOS runner 并发槽有限（通常 1 个），matrix 并行会互相抢占排队，
+    # 反而降低命中率。改用单 job + macos-latest（诊断中唯一稳定可用的标签）。
+    runs-on: macos-latest
     timeout-minutes: 50
     steps:
       - name: Checkout
@@ -100,7 +98,7 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: Filee-ipa-${{ matrix.os }}
+          name: Filee-ipa
           path: Filee.ipa
           if-no-files-found: error
           retention-days: 30
