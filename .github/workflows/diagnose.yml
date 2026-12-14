@@ -1,0 +1,9 @@
+name: Diagnose Runner
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Hello
+        run: echo "runner-ok $(uname -s)"
