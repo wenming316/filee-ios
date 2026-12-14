@@ -160,8 +160,9 @@ enum Formats {
     }
 
     /// 供系统文件选择器（.fileImporter）使用的可导入类型。
-    /// 关键修复：不能用 [.item]——真机上会导致"打开"按钮置灰、无法点击。
+    /// 关键修复：绝不能用 UTType.item 作类型过滤——真机上会导致"打开"按钮置灰、无法点击。
     /// .data（public.data）是所有普通文件的超类，作为兜底覆盖任意扩展名。
+    /// 新增文件导入功能时，一律复用本常量，不要另写 allowedContentTypes。
     static let importableContentTypes: [UTType] = {
         let candidates: [UTType?] = [
             .data, .image, .pdf, .movie, .audio, .text, .plainText, .commaSeparatedText,
