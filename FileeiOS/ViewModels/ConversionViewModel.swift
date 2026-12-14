@@ -143,7 +143,7 @@ final class ConversionViewModel: ObservableObject {
     }
 
     func removeJobs(at offsets: IndexSet) {
-        jobs.remove(at offsets: offsets)
+        jobs.remove(atOffsets: offsets)
     }
 
     func clearCompleted() {

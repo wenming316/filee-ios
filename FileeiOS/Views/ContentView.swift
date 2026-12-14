@@ -166,7 +166,7 @@ struct ContentView: View {
                 .foregroundStyle(.tertiary)
             Text("还没有文件")
                 .font(.title3)
-            Text("从"文件"或相册导入图片、PDF、视频、音频，\nFilee 会只显示适合它们的格式。")
+            Text("从「文件」或相册导入图片、PDF、视频、音频，\nFilee 会只显示适合它们的格式。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -196,7 +196,7 @@ struct ContentView: View {
             .disabled(vm.isConverting || vm.jobs.allSatisfy { $0.status.isFinished })
             .tint(accent)
 
-            Text("输出保存在 App 的"文件"目录中，可用"文件"App 访问")
+            Text("输出保存在 App 的「文件」目录中，可用「文件」App 访问")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
