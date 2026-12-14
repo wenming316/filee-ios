@@ -214,11 +214,12 @@ enum OOXMLWriter {
         try? FileManager.default.removeItem(at: url)
         // 直接压缩目录内容（shouldKeepParent: false 避免多套一层根目录），
         // 标准 OOXML 需要 [Content_Types].xml 位于压缩包顶层。
+        // 注意：带 compressionMethod 的重载要求 iOS 16.4+，此处部署目标为 16.0，
+        // 故使用 iOS 14+ 可用的基础重载（默认即为 deflate 压缩）。
         try FileManager.default.zipItem(
             at: root,
             to: url,
-            shouldKeepParent: false,
-            compressionMethod: .deflate
+            shouldKeepParent: false
         )
     }
 
