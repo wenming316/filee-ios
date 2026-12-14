@@ -1,0 +1,85 @@
+name: FileeiOS
+
+options:
+  bundleIdPrefix: com.filee
+  deploymentTarget:
+    iOS: "16.0"
+  groupSortPosition: top
+  createIntermediateGroups: true
+
+packages:
+  ZIPFoundation:
+    url: https://github.com/weichsel/ZIPFoundation
+    from: "0.9.19"
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    CODE_SIGN_STYLE: Manual
+    CURRENT_PROJECT_VERSION: 1
+    MARKETING_VERSION: 1.0.0
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+  configs:
+    Debug:
+      SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+      CODE_SIGNING_ALLOWED: NO
+    Release:
+      SWIFT_OPTIMIZATION_LEVEL: "-O"
+      CODE_SIGNING_ALLOWED: NO
+
+targets:
+  FileeiOS:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: FileeiOS
+    dependencies:
+      - package: ZIPFoundation
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.filee.ios
+        PRODUCT_NAME: Filee
+        DISPLAY_NAME: Filee
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    info:
+      path: FileeiOS/Info.plist
+      properties:
+        CFBundleDisplayName: Filee
+        CFBundleName: Filee
+        NSPhotoLibraryAddUsageDescription: "Filee 需要将转换后的图片保存到你的相册。"
+        NSPhotoLibraryUsageDescription: "Filee 需要访问相册以读取你要转换的图片和视频。"
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UIRequiresFullScreen: false
+        ITSAppUsesNonExemptEncryption: false
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: "All Supported Files"
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.image
+              - public.pdf
+              - public.movie
+              - public.audio
+            CFBundleTypeExtensions:
+              - heic
+              - jpg
+              - png
+              - pdf
+              - mp4
+              - mov
+              - m4a
+              - mp3

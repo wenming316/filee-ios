@@ -1,0 +1,227 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct ContentView: View {
+    @EnvironmentObject var vm: ConversionViewModel
+    @EnvironmentObject var settingsStore: SettingsStore
+
+    @State private var showFileImporter = false
+    @State private var showPhotoPicker = false
+    @State private var showSettings = false
+
+    private var accent: Color { Color(hex: settingsStore.settings.accentColorHex) }
+
+    var body: some View {
+        NavigationStack {
+            ZStack(alignment: .bottom) {
+                ScrollView {
+                    VStack(spacing: 20) {
+                        heroSection
+                        importButtons
+                        if !vm.jobs.isEmpty {
+                            formatDonutSection
+                            jobListSection
+                        } else {
+                            emptyState
+                        }
+                        Spacer(minLength: 120)
+                    }
+                    .padding()
+                }
+
+                if !vm.jobs.isEmpty {
+                    bottomActionBar
+                }
+            }
+            .navigationTitle("Filee")
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showSettings = true
+                    } label: {
+                        Image(systemName: "gearshape")
+                    }
+                }
+            }
+            .tint(accent)
+            .sheet(isPresented: $showSettings) {
+                SettingsView().environmentObject(settingsStore)
+            }
+            .fileImporter(
+                isPresented: $showFileImporter,
+                allowedContentTypes: [.item],
+                allowsMultipleSelection: true
+            ) { result in
+                if case .success(let urls) = result { vm.addSources(urls) }
+            }
+            .overlay(alignment: .top) {
+                if let toast = vm.toast {
+                    ToastView(text: toast)
+                        .onAppear {
+                            Task {
+                                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                                vm.toast = nil
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    // MARK: - 顶部说明
+
+    private var heroSection: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                .font(.system(size: 44))
+                .foregroundStyle(accent)
+            Text("拖一下，放一下，转好了")
+                .font(.headline)
+            Text("选择文件 → 在圆环上选目标格式 → 本地离线转换。文件不会上传到任何地方。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+    }
+
+    // MARK: - 导入按钮
+
+    private var importButtons: some View {
+        HStack(spacing: 12) {
+            Button {
+                showFileImporter = true
+            } label: {
+                Label("从文件App导入", systemImage: "folder.badge.plus")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+
+            Button {
+                showPhotoPicker = true
+            } label: {
+                Label("相册", systemImage: "photo.on.rectangle")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+        }
+        .sheet(isPresented: $showPhotoPicker) {
+            PhotoPicker { urls in vm.addSources(urls) }
+        }
+    }
+
+    // MARK: - 圆环格式选择（Filee 标志性交互）
+
+    private var formatDonutSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("选择目标格式", systemImage: "circle.grid.3x3")
+                .font(.headline)
+            FormatDonutView(
+                formats: vm.availableFormats,
+                selected: $vm.selectedFormat,
+                accent: accent
+            ) { format in
+                vm.applyFormatToAll(format)
+            }
+        }
+        .padding()
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    // MARK: - 任务列表
+
+    private var jobListSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("文件队列 (\(vm.jobs.count))", systemImage: "list.bullet")
+                    .font(.headline)
+                Spacer()
+                Button("清除已完成") { vm.clearCompleted() }
+                    .font(.caption)
+                Button("清空") { vm.clearAll() }
+                    .font(.caption)
+            }
+            ForEach(vm.jobs) { job in
+                JobRowView(job: job, accent: accent)
+            }
+            if vm.jobs.count >= 2 {
+                Button {
+                    Task { await vm.mergeToPDF() }
+                } label: {
+                    Label("合并为 PDF", systemImage: "rectangle.stack.badge.plus")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .disabled(vm.isConverting)
+            }
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "square.and.arrow.down.on.square")
+                .font(.system(size: 50))
+                .foregroundStyle(.tertiary)
+            Text("还没有文件")
+                .font(.title3)
+            Text("从"文件"或相册导入图片、PDF、视频、音频，\nFilee 会只显示适合它们的格式。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 50)
+    }
+
+    // MARK: - 底部转换按钮
+
+    private var bottomActionBar: some View {
+        VStack(spacing: 8) {
+            Button {
+                Task { await vm.convertAll() }
+            } label: {
+                HStack {
+                    if vm.isConverting {
+                        ProgressView().tint(.white)
+                    }
+                    Label(vm.isConverting ? "转换中…" : "开始转换", systemImage: "bolt.fill")
+                        .fontWeight(.semibold)
+                        .frame(maxWidth: .infinity)
+                }
+                .padding()
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(vm.isConverting || vm.jobs.allSatisfy { $0.status.isFinished })
+            .tint(accent)
+
+            Text("输出保存在 App 的"文件"目录中，可用"文件"App 访问")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .padding()
+        .background(.bar)
+    }
+}
+
+// MARK: - 颜色扩展
+
+extension Color {
+    init(hex: String) {
+        let hex = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        var int: UInt64 = 0
+        Scanner(string: hex).scanHexInt64(&int)
+        let r, g, b: UInt64
+        switch hex.count {
+        case 6:
+            (r, g, b) = ((int >> 16) & 0xFF, (int >> 8) & 0xFF, int & 0xFF)
+        default:
+            (r, g, b) = (127, 119, 221)
+        }
+        self.init(.sRGB,
+                  red: Double(r) / 255,
+                  green: Double(g) / 255,
+                  blue: Double(b) / 255)
+    }
+}

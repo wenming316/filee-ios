@@ -1,0 +1,212 @@
+import Foundation
+import UIKit
+import ZIPFoundation
+
+/// Office 文档与 PDF 互转（基于 ZIPFoundation + XMLParser + Core Graphics，全程离线）
+/// 支持：docx / xlsx / pptx / txt / md / csv / html  <->  pdf / docx / pptx / xlsx / txt / md / csv
+enum DocumentConverter {
+
+    // MARK: - 主入口
+
+    static func convert(
+        source: URL,
+        target: ConversionFormat,
+        settings: AppSettings
+    ) async throws -> [URL] {
+        let ext = source.pathExtension.lowercased()
+        let targetExt = target.ext.lowercased()
+        let dir = AppSettings.outputDirectory()
+        let base = settings.keepOriginalName
+            ? source.deletingPathExtension().lastPathComponent
+            : source.deletingPathExtension().lastPathComponent + "-filee"
+
+        // 目标为 PDF：解析源 -> 渲染
+        if targetExt == "pdf" {
+            let content = try parse(source: source, ext: ext)
+            let url = uniqueURL(dir: dir, base: base, suffix: "", ext: "pdf")
+            if content.isEmpty {
+                try DocumentPDFRenderer.render(text: "（未能从文档中读取到文字内容）", to: url)
+            } else {
+                try DocumentPDFRenderer.render(content: content, title: nil, to: url)
+            }
+            return [url]
+        }
+
+        // 目标为纯文本 / Markdown / CSV：扁平化输出
+        if ["txt", "md", "csv"].contains(targetExt) {
+            let content = try parse(source: source, ext: ext)
+            var text = content.plainText
+            if targetExt == "csv" {
+                text = content.tables.flatMap { $0 }
+                    .map { row in row.map(csvEscape).joined(separator: ",") }
+                    .joined(separator: "\n")
+                if text.isEmpty { text = content.plainText }
+            }
+            let url = uniqueURL(dir: dir, base: base, suffix: "", ext: targetExt)
+            try text.data(using: .utf8)?.write(to: url)
+            return [url]
+        }
+
+        // 目标为 DOCX：从源提取文本生成 Word
+        if targetExt == "docx" {
+            let text = try extractText(source: source, ext: ext)
+            let url = uniqueURL(dir: dir, base: base, suffix: "", ext: "docx")
+            try OOXMLWriter.writeDOCX(text: text, to: url)
+            return [url]
+        }
+
+        // 目标为 XLSX：从源提取表格生成表格
+        if targetExt == "xlsx" {
+            let content = try parse(source: source, ext: ext)
+            let rows = content.tables.first ?? content.plainText
+                .components(separatedBy: .newlines).map { [$0] }
+            let url = uniqueURL(dir: dir, base: base, suffix: "", ext: "xlsx")
+            try OOXMLWriter.writeXLSX(rows: rows, to: url)
+            return [url]
+        }
+
+        // 目标为 PPTX：每页/每段转一张幻灯片的图片版
+        if targetExt == "pptx" {
+            let images = try renderSlides(source: source, ext: ext)
+            let url = uniqueURL(dir: dir, base: base, suffix: "", ext: "pptx")
+            try OOXMLWriter.writePPTX(images: images, to: url)
+            return [url]
+        }
+
+        throw ConvertError.unsupported("暂不支持转换为 \(target.label)")
+    }
+
+    // MARK: - 解析源文档
+
+    private static func parse(source: URL, ext: String) throws -> DocumentContent {
+        switch ext {
+        case "docx":
+            return try withUnzipped(source) { root in
+                let xml = root.appendingPathComponent("word/document.xml")
+                let data = try Data(contentsOf: xml)
+                return OOXMLParser.parse(data: data, mode: .docx)
+            }
+        case "xlsx":
+            return try withUnzipped(source) { root in
+                // 共享字符串
+                var shared: [String] = []
+                let sharedURL = root.appendingPathComponent("xl/sharedStrings.xml")
+                if FileManager.default.fileExists(atPath: sharedURL.path) {
+                    shared = OOXMLParser.parseSharedStrings(data: try Data(contentsOf: sharedURL))
+                }
+                let parser = OOXMLParser(mode: .xlsx)
+                parser.setSharedStrings(shared)
+                // 解析所有 sheet
+                let sheetsDir = root.appendingPathComponent("xl/worksheets")
+                let files = (try? FileManager.default.contentsOfDirectory(at: sheetsDir, includingPropertiesForKeys: nil))?
+                    .filter { $0.pathExtension == "xml" }
+                    .sorted { $0.lastPathComponent < $1.lastPathComponent } ?? []
+                var combined = DocumentContent()
+                for f in files {
+                    let c = parser.parseSheet(data: try Data(contentsOf: f))
+                    combined.tables.append(contentsOf: c.tables)
+                }
+                return combined
+            }
+        case "pptx":
+            return try withUnzipped(source) { root in
+                let slidesDir = root.appendingPathComponent("ppt/slides")
+                let files = (try? FileManager.default.contentsOfDirectory(at: slidesDir, includingPropertiesForKeys: nil))?
+                    .filter { $0.lastPathComponent.hasPrefix("slide") && $0.pathExtension == "xml" }
+                    .sorted { slideNumber($0.lastPathComponent) < slideNumber($1.lastPathComponent) } ?? []
+                var combined = DocumentContent()
+                for f in files {
+                    let c = OOXMLParser.parse(data: try Data(contentsOf: f), mode: .pptx)
+                    // 单个 slide XML 内的段落即为该页文本
+                    combined.slides.append(c.paragraphs.isEmpty ? (c.slides.first ?? []) : c.paragraphs)
+                }
+                return combined
+            }
+        case "html", "htm":
+            let data = try Data(contentsOf: source)
+            return OOXMLParser.parse(data: data, mode: .html)
+        case "txt", "md", "csv":
+            let text = String(data: try Data(contentsOf: source), encoding: .utf8)
+                ?? String(decoding: try Data(contentsOf: source), as: UTF8.self)
+            var content = DocumentContent()
+            content.paragraphs = text.components(separatedBy: .newlines)
+            return content
+        default:
+            throw ConvertError.unsupported("不支持的源格式：\(ext)")
+        }
+    }
+
+    /// 提取源文档纯文本
+    private static func extractText(source: URL, ext: String) throws -> String {
+        if ext == "pdf" { return try DocumentPDFRenderer.extractText(from: source) }
+        return try parse(source: source, ext: ext).plainText
+    }
+
+    /// 生成幻灯片图片：PDF 逐页渲染；其它文档按文本页渲染
+    private static func renderSlides(source: URL, ext: String) throws -> [UIImage] {
+        if ext == "pdf" {
+            return try DocumentPDFRenderer.pdfPageImages(source: source)
+        }
+        let content = try parse(source: source, ext: ext)
+        let pages: [[String]] = content.slides.isEmpty
+            ? [content.paragraphs]
+            : content.slides
+        return pages.map { renderTextSlide(lines: $0) }
+    }
+
+    private static func renderTextSlide(lines: [String]) -> UIImage {
+        let size = CGSize(width: 1280, height: 720)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            let attr: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 28), .foregroundColor: UIColor.black
+            ]
+            var y: CGFloat = 60
+            for line in lines {
+                (line as NSString).draw(at: CGPoint(x: 60, y: y), withAttributes: attr)
+                y += 44
+                if y > size.height - 60 { break }
+            }
+        }
+    }
+
+    // MARK: - ZIP 解包辅助
+
+    private static func withUnzipped<T>(_ source: URL, _ body: (URL) throws -> T) throws -> T {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        guard let archive = Archive(url: source, accessMode: .read) else {
+            throw ConvertError.readFailed(source.lastPathComponent)
+        }
+        for entry in archive {
+            _ = try archive.extract(entry, to: temp.appendingPathComponent(entry.path))
+        }
+        return try body(temp)
+    }
+
+    // MARK: - 工具
+
+    private static func csvEscape(_ s: String) -> String {
+        if s.contains(",") || s.contains("\"") || s.contains("\n") {
+            return "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+        }
+        return s
+    }
+
+    private static func slideNumber(_ name: String) -> Int {
+        let digits = name.filter { $0.isNumber }
+        return Int(digits) ?? 0
+    }
+
+    private static func uniqueURL(dir: URL, base: String, suffix: String, ext: String) -> URL {
+        let url = dir.appendingPathComponent("\(base)\(suffix).\(ext)")
+        if FileManager.default.fileExists(atPath: url.path) {
+            let ts = Int(Date().timeIntervalSince1970)
+            return dir.appendingPathComponent("\(base)\(suffix)-\(ts).\(ext)")
+        }
+        return url
+    }
+}
