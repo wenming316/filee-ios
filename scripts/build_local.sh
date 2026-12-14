@@ -17,7 +17,7 @@ fi
 xcodebuild -version
 
 echo "==> 生成 Xcode 工程"
-xcodegen generate --spec project.yml --project "$PROJECT"
+xcodegen generate --spec project.yml
 
 echo "==> 解析 SPM 依赖（ZIPFoundation）"
 xcodebuild -resolvePackageDependencies -project "$PROJECT" -scheme "$SCHEME"
