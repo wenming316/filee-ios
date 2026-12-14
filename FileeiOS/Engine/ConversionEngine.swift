@@ -61,6 +61,39 @@ enum ConversionEngine {
             )
 
         case .document:
+            let ext = job.sourceURL.pathExtension.lowercased()
+            if ext == "ceb" || ext == "cebx" {
+                // 方正 CEB：解码内嵌加密 PDF。PDF 直接落盘；TXT/MD 从解出的 PDF 提取文字层。
+                let dir = AppSettings.outputDirectory()
+                let base = settings.keepOriginalName
+                    ? job.sourceURL.deletingPathExtension().lastPathComponent
+                    : job.sourceURL.deletingPathExtension().lastPathComponent + "-filee"
+                let targetExt = job.target.ext.lowercased()
+                if targetExt == "pdf" {
+                    var url = dir.appendingPathComponent("\(base).pdf")
+                    if FileManager.default.fileExists(atPath: url.path) {
+                        url = dir.appendingPathComponent("\(base)-\(Int(Date().timeIntervalSince1970)).pdf")
+                    }
+                    try CEBConverter.convert(source: job.sourceURL, to: url)
+                    return [url]
+                }
+                // 先解到临时 PDF，再提取文字
+                let tmp = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("\(UUID().uuidString).pdf")
+                try CEBConverter.convert(source: job.sourceURL, to: tmp)
+                defer { try? FileManager.default.removeItem(at: tmp) }
+                let text = try DocumentPDFRenderer.extractText(from: tmp)
+                var url = dir.appendingPathComponent("\(base).\(targetExt)")
+                if FileManager.default.fileExists(atPath: url.path) {
+                    url = dir.appendingPathComponent("\(base)-\(Int(Date().timeIntervalSince1970)).\(targetExt)")
+                }
+                try text.data(using: .utf8)?.write(to: url)
+                return [url]
+            }
+            if ext == "doc" {
+                // 老式 Word 二进制：OLE2 解析提取正文 -> 渲染目标格式
+                return try await DOCConverter.convert(source: job.sourceURL, target: job.target, settings: settings)
+            }
             // Office 文档 / 纯文本 <-> PDF / DOCX / XLSX / PPTX / TXT / CSV / MD
             return try await DocumentConverter.convert(source: job.sourceURL, target: job.target, settings: settings)
         }

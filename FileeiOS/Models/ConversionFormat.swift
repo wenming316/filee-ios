@@ -60,9 +60,10 @@ enum Formats {
         "bmp", "gif", "webp", "avif", "ico"
     ]
 
-    /// Office / 纯文本输入（OOXML + 纯文本，可离线解析）
+    /// Office / 纯文本输入（OOXML + 老式 DOC + 方正 CEB + 纯文本，可离线解析）
     static let documentInputs: Set<String> = [
-        "docx", "xlsx", "pptx", "txt", "md", "csv", "rtf", "html", "htm"
+        "docx", "xlsx", "pptx", "doc", "ceb", "cebx",
+        "txt", "md", "csv", "rtf", "html", "htm"
     ]
 
     /// 文档目标格式（Office 互转 + PDF）
@@ -135,6 +136,7 @@ enum Formats {
         case "pdf": return .pdf
         case "mp4", "mov", "m4v", "avi", "mkv", "webm": return .video
         case "m4a", "aac", "caf", "mp3", "wav", "flac", "aif", "aiff": return .audio
+        case "doc", "ceb", "cebx": return .document
         default:
             if let uti = UTType(filenameExtension: ext) {
                 if uti.conforms(to: .image) { return .image }
@@ -149,6 +151,15 @@ enum Formats {
 
     /// 关键：模仿 Filee —— 只返回"适合当前文件"的目标格式
     static func targets(for url: URL) -> [ConversionFormat] {
+        let ext = url.pathExtension.lowercased()
+        // 老式 DOC / 方正 CEB：只能提取文字再排版，目标限定为 PDF / TXT / MD
+        if ext == "doc" || ext == "ceb" || ext == "cebx" {
+            return [
+                .init(id: "pdf", ext: "pdf", kind: .pdf, label: "PDF", detail: "排版渲染为 PDF"),
+                .init(id: "txt", ext: "txt", kind: .document, label: "TXT", detail: "提取文字", utType: .plainText),
+                .init(id: "md", ext: "md", kind: .document, label: "MD", detail: "Markdown 文本", utType: UTType("net.daringfireball.markdown"))
+            ]
+        }
         guard let kind = kind(of: url) else { return [] }
         switch kind {
         case .image:    return imageTargets
@@ -169,6 +180,8 @@ enum Formats {
             UTType("org.openxmlformats.wordprocessingml.document"),   // docx
             UTType("org.openxmlformats.spreadsheetml.sheet"),          // xlsx
             UTType("org.openxmlformats.presentationml.presentation"),  // pptx
+            UTType("com.microsoft.word.doc"),                          // doc（老式 Word）
+            UTType("com.founder.ceb"),                                 // 方正 CEB（可能未注册，靠 .data 兜底）
             UTType("public.html")
         ]
         return candidates.compactMap { $0 }
