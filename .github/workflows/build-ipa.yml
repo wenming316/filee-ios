@@ -1,9 +1,9 @@
 name: Build Filee IPA
 
 # 在 GitHub 的 macOS 机器上把源码编译成 IPA，供后续自签安装。
-# 产物只有一个：Filee.ipa（ad-hoc 签名，可直接交给 Sideloadly / AltStore 重签名）。
-# 个人免费 Apple ID 无法在 CI 中自动签名，因此这里只做 ad-hoc 签名（无需账号）。
-# 安装步骤见仓库内《安装指南.md》。
+# 免费账号的 macOS runner 排队紧张，这里用 matrix 并行竞争多个标签，
+# 哪个 runner 先可用就由它完成编译并产出 IPA（fail-fast: false）。
+# 产物：Filee-ipa-<label>（解压得 Filee.ipa，ad-hoc 签名）。
 
 on:
   workflow_dispatch:
@@ -28,8 +28,12 @@ env:
 
 jobs:
   build:
-    runs-on: macos-latest    # 当前可用标签；实测 macos-14 在本账号会被秒取消
-    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-14, macos-13]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -91,13 +95,12 @@ jobs:
           zip -qry Filee.ipa Payload
           echo "IPA 已生成："
           ls -lh Filee.ipa
-          echo "SHA256:"
           shasum -a 256 Filee.ipa
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: Filee-ipa
+          name: Filee-ipa-${{ matrix.os }}
           path: Filee.ipa
           if-no-files-found: error
           retention-days: 30
