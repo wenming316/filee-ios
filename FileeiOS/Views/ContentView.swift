@@ -48,12 +48,13 @@ struct ContentView: View {
             .sheet(isPresented: $showSettings) {
                 SettingsView().environmentObject(settingsStore)
             }
-            .fileImporter(
-                isPresented: $showFileImporter,
-                allowedContentTypes: Formats.importableContentTypes,
-                allowsMultipleSelection: true
-            ) { result in
-                if case .success(let urls) = result { vm.addSources(urls) }
+            // 关键：真机 iPhone 上 SwiftUI .fileImporter 的"打开"按钮会置灰、无法选中文件。
+            // 改用 UIKit 原生 UIDocumentPickerViewController（DocumentPicker）稳定可用。
+            // 新增文件导入一律走 DocumentPicker，禁止再用 .fileImporter（详见开发避坑规范.md）。
+            .sheet(isPresented: $showFileImporter) {
+                DocumentPicker(contentTypes: Formats.importableContentTypes) { urls in
+                    vm.addSources(urls)
+                }
             }
             .overlay(alignment: .top) {
                 if let toast = vm.toast {
