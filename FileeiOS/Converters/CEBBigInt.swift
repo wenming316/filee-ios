@@ -43,7 +43,7 @@ struct CEBBigInt {
     /// 左移 1 位（含第 17 limb 进位）
     private mutating func shiftLeftOne() {
         var carry: UInt32 = 0
-        for i in 0..<limbCount {
+        for i in 0..<Self.limbCount {
             let limb = limbs[i]
             limbs[i] = (limb << 1) | carry
             carry = limb >> 31
@@ -52,7 +52,7 @@ struct CEBBigInt {
 
     private mutating func shiftRightOne() {
         var carry: UInt32 = 0
-        for i in (0..<limbCount).reversed() {
+        for i in (0..<Self.limbCount).reversed() {
             let limb = limbs[i]
             limbs[i] = (limb >> 1) | carry
             carry = limb << 31
@@ -61,7 +61,7 @@ struct CEBBigInt {
 
     private mutating func add(_ other: CEBBigInt) {
         var carry: UInt64 = 0
-        for i in 0..<limbCount {
+        for i in 0..<Self.limbCount {
             let s = UInt64(limbs[i]) + UInt64(other.limbs[i]) + carry
             limbs[i] = UInt32(truncatingIfNeeded: s)
             carry = s >> 32
@@ -70,15 +70,15 @@ struct CEBBigInt {
 
     /// 若 self >= other 则 self -= other 并返回 true
     private mutating func subtractIfPossible(_ other: CEBBigInt) -> Bool {
-        if compare(self, other) < 0 { return false }
+        if Self.compare(self, other) < 0 { return false }
         var borrow: UInt64 = 0
-        for i in 0..<limbCount {
+        for i in 0..<Self.limbCount {
             let sub = UInt64(other.limbs[i]) + borrow
             let r = UInt64(limbs[i])
             if r >= sub {
-                limbs[i] = UInt32(r - sub); borrow = 0
+                limbs[i] = UInt32(truncatingIfNeeded: r - sub); borrow = 0
             } else {
-                limbs[i] = UInt32((1 << 32) + r - sub); borrow = 1
+                limbs[i] = UInt32(truncatingIfNeeded: (UInt64(1) << 32) + r - sub); borrow = 1
             }
         }
         return true

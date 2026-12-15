@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 
 /// 老版 Word .doc（Word 97-2003 二进制 / OLE2）转 PDF —— 纯离线实现。
 ///
@@ -137,8 +138,11 @@ enum DOCConverter {
     }
 
     /// 单字节文本：优先 GB18030（中文 DOC 常见 CP936/GBK），失败退 Latin-1
+    /// 注意：iOS 的 String.Encoding 没有 .gb18030 成员，需用 CoreFoundation 枚举值构造。
     private static func decodeANSI(_ bytes: [UInt8]) -> String? {
-        if let s = String(bytes: bytes, encoding: .gb18030) { return s }
+        // kCFStringEncodingGB_18030_2000 = 0x63 (99)
+        let gbEncoding = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(0x63)))
+        if let s = String(bytes: bytes, encoding: gbEncoding) { return s }
         return String(bytes: bytes, encoding: .isoLatin1)
     }
 

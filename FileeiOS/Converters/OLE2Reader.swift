@@ -169,7 +169,7 @@ enum OLE2Reader {
         var nameBytes: [UInt8] = []
         nameBytes.reserveCapacity(take)
         for i in 0..<take { nameBytes.append(b[i]) }
-        let name = String(decoding: nameBytes, as: UTF16.self)
+        let name = String(bytes: nameBytes, encoding: .utf16LittleEndian) ?? ""
         let objType = b[0x42]
         let left = u32(b, 0x44)
         let right = u32(b, 0x48)

@@ -158,7 +158,7 @@ enum CEBConverter {
         while offset < encrypted.count {
             let end = min(offset + 65536, encrypted.count)
             let block = rc4Block(Array(encrypted[offset..<end]), key: key)
-            out[offset..<end] = Array(block[0..<(end - offset)])
+            out.replaceSubrange(offset..<end, with: block[0..<(end - offset)])
             offset = end
         }
         return out
@@ -235,7 +235,7 @@ enum CEBConverter {
         while offset < data.count {
             let end = min(offset + 256, data.count)
             let plain = try cryptSegment(Array(data[offset..<end]), key: key, iv: iv, algorithm: algorithm)
-            output[offset..<end] = Array(plain[0..<(end - offset)])
+            output.replaceSubrange(offset..<end, with: plain[0..<(end - offset)])
             offset = end
         }
         return output
