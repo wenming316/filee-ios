@@ -20,14 +20,27 @@ enum DocumentConverter {
             ? source.deletingPathExtension().lastPathComponent
             : source.deletingPathExtension().lastPathComponent + "-filee"
 
-        // 目标为 PDF：解析源 -> 渲染
+        // 目标为 PDF：按源格式解析（含版式）-> 高保真渲染
         if targetExt == "pdf" {
-            let content = try parse(source: source, ext: ext)
             let url = uniqueURL(dir: dir, base: base, suffix: "", ext: "pdf")
-            if content.isEmpty {
+            var rich = try parseRich(source: source, ext: ext)
+            if rich.isEmpty {
                 try DocumentPDFRenderer.render(text: "（未能从文档中读取到文字内容）", to: url)
             } else {
-                try DocumentPDFRenderer.render(content: content, title: nil, to: url)
+                // 标题丢失时，用文件名作为大标题（仅当无标题段落且内容较多）
+                var hasLevel1 = false
+                for block in rich.blocks {
+                    if case .paragraph(let p) = block, p.headingLevel == 1 {
+                        hasLevel1 = true
+                        break
+                    }
+                }
+                if !hasLevel1 && rich.blocks.count > 1 {
+                    var title = RichParagraph(source.deletingPathExtension().lastPathComponent)
+                    title.headingLevel = 1
+                    rich.blocks.insert(.paragraph(title), at: 0)
+                }
+                try DocumentPDFRenderer.render(rich: rich, to: url)
             }
             return [url]
         }
@@ -76,7 +89,86 @@ enum DocumentConverter {
         throw ConvertError.unsupported("暂不支持转换为 \(target.label)")
     }
 
-    // MARK: - 解析源文档
+    // MARK: - 解析源文档为富文本（保真）
+
+    private static func parseRich(source: URL, ext: String) throws -> RichDocument {
+        switch ext {
+        case "docx":
+            return try withUnzipped(source) { root in
+                let xmlURL = root.appendingPathComponent("word/document.xml")
+                let data = try Data(contentsOf: xmlURL)
+                let media = OOXMLRichParser.loadMedia(root: root)
+                let rich = OOXMLRichParser.parse(data: data, media: media)
+                // 读取页面设置（页边距/纸张）
+                if let page = parseDocxPageSetup(root: root) { var r = rich; r.page = page; return r }
+                return rich
+            }
+        case "xlsx", "pptx", "html", "htm", "txt", "md", "csv":
+            // 这些格式先走既有结构化解析，再映射为富文本（表格保留框线）
+            let content = try parse(source: source, ext: ext)
+            return richFrom(content: content)
+        default:
+            return richFrom(content: try parse(source: source, ext: ext))
+        }
+    }
+
+    /// 解析 docx 的 sectPr：pgSz（纸张）与 pgMar（页边距），单位 twips -> pt
+    private static func parseDocxPageSetup(root: URL) -> RichPageSetup? {
+        let url = root.appendingPathComponent("word/document.xml")
+        guard let data = try? Data(contentsOf: url),
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        var page = RichPageSetup()
+        func attr(_ tag: String, _ name: String) -> Double? {
+            guard let range = text.range(of: "<w:\(tag)") else { return nil }
+            let tail = String(text[range.lowerBound...]).prefix(300)
+            guard let a = tail.range(of: "w:\(name)=\""),
+                  let v = tail[a.upperBound...].range(of: "\"") else { return nil }
+            return Double(String(tail[a.upperBound..<v.lowerBound]))
+        }
+        if let w = attr("pgSz", "w"), let h = attr("pgSz", "h"), w > 0, h > 0 {
+            page.width = w / 20.0
+            page.height = h / 20.0
+        }
+        if let t = attr("pgMar", "top") { page.marginTop = t / 20.0 }
+        if let b = attr("pgMar", "bottom") { page.marginBottom = b / 20.0 }
+        if let l = attr("pgMar", "left") { page.marginLeft = l / 20.0 }
+        if let r = attr("pgMar", "right") { page.marginRight = r / 20.0 }
+        // 合理性兜底
+        if page.width < 200 || page.width > 2000 { page.width = 595 }
+        if page.height < 200 || page.height > 2000 { page.height = 842 }
+        return page
+    }
+
+    /// 从既有 DocumentContent 映射为 RichDocument（段落 + 表格框线）
+    private static func richFrom(content: DocumentContent) -> RichDocument {
+        var rich = RichDocument()
+        for p in content.paragraphs {
+            if !p.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                rich.blocks.append(.paragraph(RichParagraph(p)))
+            }
+        }
+        for table in content.tables {
+            var rt = RichTable()
+            for row in table {
+                var cells: [RichCell] = []
+                for value in row {
+                    var cell = RichCell()
+                    cell.paragraphs = value.components(separatedBy: "\n").map { RichParagraph($0) }
+                    cells.append(cell)
+                }
+                rt.rows.append(cells)
+            }
+            if !rt.rows.isEmpty { rich.blocks.append(.table(rt)) }
+        }
+        for slide in content.slides {
+            for p in slide {
+                if !p.isEmpty { rich.blocks.append(.paragraph(RichParagraph(p))) }
+            }
+        }
+        return rich
+    }
+
+    // MARK: - 解析源文档（扁平，供 TXT/MD/CSV/DOCX 写入复用）
 
     private static func parse(source: URL, ext: String) throws -> DocumentContent {
         switch ext {
