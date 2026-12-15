@@ -66,6 +66,31 @@ targets:
         LSSupportsOpeningDocumentsInPlace: true
         UIRequiresFullScreen: false
         ITSAppUsesNonExemptEncryption: false
+        # 自定义/专有格式（系统无内置 UTI）必须在此声明，
+        # 否则 iOS「打开方式 / 分享」不会把这类文件交给本 App。
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.founder.ceb
+            UTTypeDescription: "方正 CEB 版式文档"
+            UTTypeConformsTo:
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - ceb
+          - UTTypeIdentifier: com.founder.cebx
+            UTTypeDescription: "方正 CEBX 版式文档"
+            UTTypeConformsTo:
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - cebx
+          - UTTypeIdentifier: net.daringfireball.markdown
+            UTTypeDescription: "Markdown 文档"
+            UTTypeConformsTo:
+              - public.plain-text
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - md
+                - markdown
         CFBundleDocumentTypes:
           - CFBundleTypeName: "All Supported Files"
             CFBundleTypeRole: Viewer
@@ -84,6 +109,7 @@ targets:
               - org.openxmlformats.presentationml.presentation
               - com.microsoft.word.doc
               - com.founder.ceb
+              - com.founder.cebx
               - net.daringfireball.markdown
             CFBundleTypeExtensions:
               - heic

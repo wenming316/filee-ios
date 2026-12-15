@@ -181,7 +181,9 @@ enum Formats {
             UTType("org.openxmlformats.spreadsheetml.sheet"),          // xlsx
             UTType("org.openxmlformats.presentationml.presentation"),  // pptx
             UTType("com.microsoft.word.doc"),                          // doc（老式 Word）
-            UTType("com.founder.ceb"),                                 // 方正 CEB（可能未注册，靠 .data 兜底）
+            UTType("com.founder.ceb"),                                 // 方正 CEB（已在 Info.plist 声明 UTI）
+            UTType("com.founder.cebx"),                                // 方正 CEBX
+            UTType("net.daringfireball.markdown"),                     // Markdown
             UTType("public.html")
         ]
         return candidates.compactMap { $0 }
