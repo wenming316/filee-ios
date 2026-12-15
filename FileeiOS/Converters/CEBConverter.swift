@@ -21,7 +21,8 @@ enum CEBConverter {
     private static let headerSize = 31
     private static let indexSize = 17
 
-    private static let kindPDFData: UInt32 = 3
+    // PDFDATA 的 kind 在不同 CEB 文件里并不固定：已见 3（职业健康 / 2012）与 2（北方合约 71 号）。
+    // 因此不再硬编码 kind，而是解密后用 %PDF 魔数识别（见 decryptPDFData），避免再出空白页。
     private static let kindRC4Key: UInt32 = 4
     private static let kindStreamKey: UInt32 = 5
     private static let kindStreamAlgorithm: UInt32 = 16
@@ -160,15 +161,36 @@ enum CEBConverter {
     }
 
     // MARK: - RC4 变体解密 PDFDATA
+    private static let pdfMagic = Array("%PDF".utf8)
+
+    /// 在若干候选块中找出真正的 PDF 数据块：用 RC4 变体解密后以 %PDF 开头者。
+    /// PDFDATA 的 kind 不固定（已见 2 与 3），故不能按 kind 硬编码，否则会命中空块导致空白页。
     private static func decryptPDFData(_ doc: Document) throws -> [UInt8] {
-        guard let pdfItem = doc.find(kindPDFData), let keyItem = doc.find(kindRC4Key) else {
-            throw CEBError.format("缺少 PDFDATA 或 RC4KEY 索引")
+        guard let keyItem = doc.find(kindRC4Key) else {
+            throw CEBError.format("缺少 RC4KEY 索引")
         }
         let key = doc.payload(keyItem)
         guard !key.isEmpty else { throw CEBError.format("RC4 密钥为空") }
-        let encrypted = doc.payload(pdfItem)
+
+        // 候选：除已知 key/算法块外，所有足够大的数据块；按出现顺序尝试。
+        let knownMetaKinds: Set<UInt32> = [kindRC4Key, kindStreamKey, kindStreamAlgorithm, kindStreamAlgorithmV250]
+        let candidates = doc.entries
+            .filter { !knownMetaKinds.contains($0.kind) && $0.length >= 1024 }
+            .sorted { $0.length > $1.length }   // 大块优先，避免小图块误命中
+
+        for item in candidates {
+            let decrypted = rc4DecryptPayload(doc.payload(item), key: key)
+            if decrypted.count >= pdfMagic.count,
+               Array(decrypted[0..<pdfMagic.count]) == pdfMagic {
+                return decrypted
+            }
+        }
+        throw CEBError.format("未找到 PDF 数据块（%PDF 魔数未命中）")
+    }
+
+    /// 对一整块用 RC4 变体解密：每 64KB 用同一密钥重新初始化 RC4（重新跑 KSA）。
+    private static func rc4DecryptPayload(_ encrypted: [UInt8], key: [UInt8]) -> [UInt8] {
         var out = [UInt8](repeating: 0, count: encrypted.count)
-        // CEB 每 64KB 用同一密钥重新初始化 RC4（重新跑 KSA）
         var offset = 0
         while offset < encrypted.count {
             let end = min(offset + 65536, encrypted.count)
