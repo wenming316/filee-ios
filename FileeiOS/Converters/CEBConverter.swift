@@ -13,7 +13,11 @@ import Foundation
 enum CEBConverter {
 
     // MARK: - 常量
-    private static let magic: [UInt8] = Array("Founder CEB\0".utf8)  // 12 bytes
+    // 支持两种 Founder CEB 头：
+    //   v3   : "Founder CEB\0"      (12 bytes)
+    //   v2.50: "Founder CEB 2.50U"  (17 bytes)
+    // 二者均以 "Founder CEB" 开头，故用前缀匹配。
+    private static let magicPrefix: [UInt8] = Array("Founder CEB".utf8)  // 11 bytes
     private static let headerSize = 31
     private static let indexSize = 17
 
@@ -21,6 +25,8 @@ enum CEBConverter {
     private static let kindRC4Key: UInt32 = 4
     private static let kindStreamKey: UInt32 = 5
     private static let kindStreamAlgorithm: UInt32 = 16
+    // CEB 2.50 用这个特殊 kind 存 algorithm（payload 同样是 4 字节小端算法值）
+    private static let kindStreamAlgorithmV250: UInt32 = 362851583  // 0x15A0ACFF
 
     private static let algoOFB = 1
     private static let algoCFB = 2
@@ -124,8 +130,10 @@ enum CEBConverter {
 
     // MARK: - 容器解析
     private static func parse(_ data: [UInt8]) throws -> Document {
-        guard data.count >= headerSize,
-              Array(data[0..<magic.count]) == magic else {
+        // 前缀匹配：兼容 "Founder CEB\0"(v3) 与 "Founder CEB 2.50U"(v2.50)
+        let hasMagic = data.count >= magicPrefix.count
+            && Array(data[0..<magicPrefix.count]) == magicPrefix
+        guard data.count >= headerSize, hasMagic else {
             let head = data.prefix(16).map { String(format: "%02x", $0) }.joined()
             throw CEBError.format("缺少 Founder CEB 文件头（实际头部: \(head)）")
         }
@@ -140,7 +148,9 @@ enum CEBConverter {
             let off = headerSize + i * indexSize
             let itemOffset = Int(u32(data, off))
             let itemLength = Int(u32(data, off + 4))
-            let kind = u32(data, off + 8)
+            var kind = u32(data, off + 8)
+            // CEB 2.50 用特殊 kind 存 algorithm，归一化成标准 16
+            if kind == kindStreamAlgorithmV250 { kind = kindStreamAlgorithm }
             guard itemOffset <= data.count, itemLength <= data.count - itemOffset else {
                 throw CEBError.format("索引 \(i) 数据超出文件范围")
             }
