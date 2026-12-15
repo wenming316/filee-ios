@@ -144,9 +144,10 @@ enum DocumentPDFRenderer {
         guard !table.rows.isEmpty else { return startY }
         let colCount = table.rows.map { $0.count }.max() ?? 1
         let colW: CGFloat
-        if let first = table.columnWidths, first.count == colCount, first.allSatisfy({ $0 > 0 }) {
-            let total = first.reduce(0, +)
-            colW = maxWidth * CGFloat(first[0] / total)
+        let widths = table.columnWidths
+        if widths.count == colCount, widths.allSatisfy({ $0 > 0 }) {
+            let total = widths.reduce(0, +)
+            colW = maxWidth * CGFloat(widths[0] / total)
         } else {
             colW = maxWidth / CGFloat(max(1, colCount))
         }
