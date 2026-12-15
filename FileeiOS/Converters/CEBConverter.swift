@@ -38,7 +38,8 @@ enum CEBConverter {
         + "7e522dc5ef4c95ccd746d2d259db00c5")
 
     // MARK: - CommonCrypto 3DES-ECB 单块加密（避免依赖 OFB/CFB 模式）
-    // kCCAlgorithm3DES = 1, kCCOptionECBMode = 0, kCCEncrypt = 0
+    // CommonCrypto 常量：kCCEncrypt=0, kCCAlgorithm3DES=2, kCCOptionECBMode=0x0002
+    // 注意：kCCAlgorithmDES=1 只接受 8 字节密钥；3DES 才是 2 且接受 24 字节。
     @_silgen_name("CCCrypt")
     private static func ccCrypt(
         _ op: UInt32, _ alg: UInt32, _ options: UInt32,
@@ -50,26 +51,29 @@ enum CEBConverter {
     ) -> Int32
 
     /// 3DES-ECB 加密单个 8 字节块
+    /// 只传 kCCOptionECBMode（不含 kCCOptionPKCS7Padding），故输入/输出均为 8 字节。
     private static func desEDE(_ block: [UInt8], key: [UInt8]) throws -> [UInt8] {
         guard block.count == 8, key.count == 24 else {
             throw CEBError.format("3DES 块或密钥长度错误")
         }
-        var out = [UInt8](repeating: 0, count: 8)
+        var out = [UInt8](repeating: 0, count: 16)   // 预留 16 字节，防止意外 padding 触发 buffer too small
         var moved = 0
         let status = block.withUnsafeBytes { inBuf in
             key.withUnsafeBytes { keyBuf in
-                ccCrypt(0, 1, ecbOption,
+                ccCrypt(kCCEncrypt, kCCAlgorithm3DES, ecbOption,
                         keyBuf.baseAddress, 24, nil,
                         inBuf.baseAddress, 8,
-                        &out, 8, &moved)
+                        &out, out.count, &moved)
             }
         }
-        guard status == 0, moved == 8 else {
+        guard status == 0, moved >= 8 else {
             throw CEBError.format("3DES 加密失败（status \(status)）")
         }
-        return out
+        return Array(out[0..<8])
     }
 
+    private static let kCCEncrypt: UInt32 = 0
+    private static let kCCAlgorithm3DES: UInt32 = 2
     /// kCCOptionECBMode = 0x0002（上方 ccCrypt 调用的 options 参数）
     private static let ecbOption: UInt32 = 2
 
@@ -122,7 +126,8 @@ enum CEBConverter {
     private static func parse(_ data: [UInt8]) throws -> Document {
         guard data.count >= headerSize,
               Array(data[0..<magic.count]) == magic else {
-            throw CEBError.format("缺少 Founder CEB 文件头")
+            let head = data.prefix(16).map { String(format: "%02x", $0) }.joined()
+            throw CEBError.format("缺少 Founder CEB 文件头（实际头部: \(head)）")
         }
         let count = Int(u16(data, 20))
         let tableEnd = headerSize + count * indexSize
