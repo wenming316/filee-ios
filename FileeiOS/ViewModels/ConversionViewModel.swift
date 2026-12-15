@@ -46,6 +46,42 @@ final class ConversionViewModel: ObservableObject {
         }
     }
 
+    /// 处理从其他 App「打开方式 / 分享」传入的文件 URL。
+    /// 外部 URL 带 security scope，必须在作用域内把文件复制到 App 自有目录，
+    /// 否则作用域释放后读取会失败。复制后再走常规 addSources。
+    func importExternalFiles(_ urls: [URL]) {
+        var copied: [URL] = []
+        let fm = FileManager.default
+        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let inbox = docs.appendingPathComponent(".FileeInbox", isDirectory: true)
+        try? fm.createDirectory(at: inbox, withIntermediateDirectories: true)
+
+        for url in urls {
+            let didStart = url.startAccessingSecurityScopedResource()
+            defer { if didStart { url.stopAccessingSecurityScopedResource() } }
+
+            guard fm.fileExists(atPath: url.path) else { continue }
+            let name = url.lastPathComponent
+            var dest = inbox.appendingPathComponent(name)
+            // 同名则加时间戳，避免覆盖
+            if fm.fileExists(atPath: dest.path) {
+                let base = (name as NSString).deletingPathExtension
+                let ext = (name as NSString).pathExtension
+                let ts = Int(Date().timeIntervalSince1970)
+                dest = inbox.appendingPathComponent(ext.isEmpty ? "\(base)-\(ts)" : "\(base)-\(ts).\(ext)")
+            }
+            if (try? fm.copyItem(at: url, to: dest)) != nil {
+                copied.append(dest)
+            }
+        }
+        if copied.isEmpty {
+            toast = "未能读取外部传入的文件"
+            return
+        }
+        addSources(copied)
+        toast = "已导入 \(copied.count) 个文件，请选择目标格式"
+    }
+
     /// 把某个目标格式应用到所有任务（Filee 的"选格式->批量转"逻辑）
     func applyFormatToAll(_ format: ConversionFormat) {
         selectedFormat = format
@@ -70,6 +106,7 @@ final class ConversionViewModel: ObservableObject {
     }
 
     /// 执行全部转换（并行）
+    /// 特别处理：多张图片且目标均为 PDF 时，合并成一个 PDF（而非每张各出一个单页 PDF）。
     func convertAll() async {
         guard !jobs.isEmpty else { return }
         isConverting = true
@@ -77,8 +114,38 @@ final class ConversionViewModel: ObservableObject {
 
         let snapshot = jobs
         let currentSettings = settings  // 在进入非隔离闭包前捕获，避免 actor 边界问题
+
+        // —— 多图 -> 单个 PDF：先合并处理，并从后续并行任务中剔除 ——
+        let imagePdfJobs = snapshot.filter { $0.kind == .image && $0.target.ext.lowercased() == "pdf" }
+        var mergedImageIds = Set<UUID>()
+        if imagePdfJobs.count >= 2 {
+            do {
+                let urls = try await PDFConverter.imagesToPDF(
+                    sources: imagePdfJobs.map { $0.sourceURL }, settings: currentSettings)
+                // 结果挂到第一个任务，其余标记完成但不重复产出
+                for (i, job) in imagePdfJobs.enumerated() {
+                    mergedImageIds.insert(job.id)
+                    if let idx = jobs.firstIndex(where: { $0.id == job.id }) {
+                        jobs[idx].status = .done
+                        jobs[idx].outputURLs = i == 0 ? urls : []
+                        jobs[idx].progress = 1.0
+                    }
+                }
+                toast = "已将 \(imagePdfJobs.count) 张图片合并为一个 PDF"
+            } catch {
+                for job in imagePdfJobs {
+                    mergedImageIds.insert(job.id)
+                    if let idx = jobs.firstIndex(where: { $0.id == job.id }) {
+                        jobs[idx].status = .failed(error.localizedDescription)
+                    }
+                }
+            }
+        }
+
+        // —— 其余任务并行 ——
+        let remaining = snapshot.filter { !mergedImageIds.contains($0.id) }
         await withTaskGroup(of: (UUID, Result<[URL], Error>).self) { group in
-            for job in snapshot {
+            for job in remaining {
                 group.addTask {
                     let result: Result<[URL], Error>
                     do {
@@ -115,7 +182,9 @@ final class ConversionViewModel: ObservableObject {
                 }
             }
         }
-        toast = "转换完成"
+        if mergedImageIds.isEmpty {
+            toast = "转换完成"
+        }
     }
 
     /// 合并同类型的多个输入（图片->PDF / PDF 合并）

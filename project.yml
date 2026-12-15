@@ -75,12 +75,44 @@ targets:
               - public.pdf
               - public.movie
               - public.audio
+              - public.text
+              - public.plain-text
+              - public.comma-separated-values-text
+              - public.html
+              - org.openxmlformats.wordprocessingml.document
+              - org.openxmlformats.spreadsheetml.sheet
+              - org.openxmlformats.presentationml.presentation
+              - com.microsoft.word.doc
+              - com.founder.ceb
+              - net.daringfireball.markdown
             CFBundleTypeExtensions:
               - heic
+              - heif
               - jpg
+              - jpeg
               - png
+              - tif
+              - tiff
+              - bmp
+              - gif
+              - webp
               - pdf
               - mp4
               - mov
+              - m4v
               - m4a
               - mp3
+              - wav
+              - caf
+              - docx
+              - xlsx
+              - pptx
+              - doc
+              - ceb
+              - cebx
+              - txt
+              - md
+              - csv
+              - html
+              - htm
+              - rtf
