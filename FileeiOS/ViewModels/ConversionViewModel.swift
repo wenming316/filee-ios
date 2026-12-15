@@ -57,11 +57,10 @@ final class ConversionViewModel: ObservableObject {
         try? fm.createDirectory(at: inbox, withIntermediateDirectories: true)
 
         for url in urls {
+            // 外部 URL 可能带 security scope，先取访问权
             let didStart = url.startAccessingSecurityScopedResource()
-            defer { if didStart { url.stopAccessingSecurityScopedResource() } }
 
-            guard fm.fileExists(atPath: url.path) else { continue }
-            let name = url.lastPathComponent
+            let name = url.lastPathComponent.isEmpty ? "导入文件" : url.lastPathComponent
             var dest = inbox.appendingPathComponent(name)
             // 同名则加时间戳，避免覆盖
             if fm.fileExists(atPath: dest.path) {
@@ -70,12 +69,22 @@ final class ConversionViewModel: ObservableObject {
                 let ts = Int(Date().timeIntervalSince1970)
                 dest = inbox.appendingPathComponent(ext.isEmpty ? "\(base)-\(ts)" : "\(base)-\(ts).\(ext)")
             }
+
+            var ok = false
+            // 方式1：直接复制（沙箱内 Inbox 文件 / 有 scope 的原始文件）
             if (try? fm.copyItem(at: url, to: dest)) != nil {
-                copied.append(dest)
+                ok = true
             }
+            // 方式2：先读 Data 再写出（copyItem 因属性/symlink 失败时兜底）
+            if !ok, let data = try? Data(contentsOf: url), (try? data.write(to: dest)) != nil {
+                ok = true
+            }
+            if didStart { url.stopAccessingSecurityScopedResource() }
+
+            if ok { copied.append(dest) }
         }
         if copied.isEmpty {
-            toast = "未能读取外部传入的文件"
+            toast = "未能读取外部传入的文件，请改用「从文件App导入」"
             return
         }
         addSources(copied)

@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct ContentView: View {
     @EnvironmentObject var vm: ConversionViewModel
     @EnvironmentObject var settingsStore: SettingsStore
+    @ObservedObject private var externalFiles = ExternalFileCoordinator.shared
 
     @State private var showFileImporter = false
     @State private var showPhotoPicker = false
@@ -67,6 +68,20 @@ struct ContentView: View {
                         }
                 }
             }
+            // 外部 App「打开方式 / 分享」传入的文件：
+            // AppDelegate / onOpenURL 先把 URL 存入中转站，视图建立后在这里统一消费。
+            // onReceive 覆盖 App 运行中传入；onAppear 覆盖冷启动（URL 早于视图到达）。
+            .onReceive(externalFiles.$pendingURLs) { urls in
+                if !urls.isEmpty { drainExternalFiles() }
+            }
+            .onAppear { drainExternalFiles() }
+        }
+    }
+
+    private func drainExternalFiles() {
+        let urls = externalFiles.drain()
+        if !urls.isEmpty {
+            vm.importExternalFiles(urls)
         }
     }
 

@@ -63,7 +63,9 @@ targets:
         NSPhotoLibraryAddUsageDescription: "Filee 需要将转换后的图片保存到你的相册。"
         NSPhotoLibraryUsageDescription: "Filee 需要访问相册以读取你要转换的图片和视频。"
         UIFileSharingEnabled: true
-        LSSupportsOpeningDocumentsInPlace: true
+        # 关闭 open-in-place：外部 App 传入的文件会被系统复制进 App 沙箱
+        # Documents/Inbox，URL 稳定可读，避免 security scope 失效导致读取失败。
+        LSSupportsOpeningDocumentsInPlace: false
         UIRequiresFullScreen: false
         ITSAppUsesNonExemptEncryption: false
         # 自定义/专有格式（系统无内置 UTI）必须在此声明，
