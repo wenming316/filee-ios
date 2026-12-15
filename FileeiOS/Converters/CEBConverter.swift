@@ -167,7 +167,7 @@ enum CEBConverter {
     /// CEB 的 RC4 变体：KSA 阶段用 seed = key 每字节 |0xAA；PRGA 阶段是标准 RC4
     private static func rc4Block(_ input: [UInt8], key: [UInt8]) -> [UInt8] {
         let seed = key.map { $0 | 0xAA }
-        var state = [UInt8](0..<256)
+        var state = (0..<256).map { UInt8($0) }
         var index = 0
         for position in 0..<256 {
             index = (index + Int(seed[position % seed.count]) + Int(state[position])) % 256
