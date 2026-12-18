@@ -67,8 +67,9 @@ enum HTMLRichParser {
         if let utf8 = String(data: data, encoding: .utf8), !utf8.isEmpty {
             return utf8
         }
-        let enc = CFStringConvertEncodingToNSStringEncoding(kCFStringEncodingGB_18030_2000)
-        if let gbk = String(data: data, encoding: String.Encoding(rawValue: UInt(enc))) {
+        // kCFStringEncodingGB_18030_2000 = 0x63；符号常量在 iOS SDK 不可用，用数值构造（同 DOCConverter）
+        let gbEncoding = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(0x63)))
+        if let gbk = String(data: data, encoding: gbEncoding) {
             return gbk
         }
         return String(decoding: data, as: UTF8.self)
