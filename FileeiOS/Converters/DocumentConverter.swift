@@ -103,7 +103,11 @@ enum DocumentConverter {
                 if let page = parseDocxPageSetup(root: root) { var r = rich; r.page = page; return r }
                 return rich
             }
-        case "xlsx", "pptx", "html", "htm", "txt", "md", "csv":
+        case "html", "htm":
+            // HTML：专用容错解析器，保留标题/粗斜体/颜色/对齐/列表/表格/内嵌图片
+            let data = try Data(contentsOf: source)
+            return HTMLRichParser.parse(data: data, baseURL: source.deletingLastPathComponent())
+        case "xlsx", "pptx", "txt", "md", "csv":
             // 这些格式先走既有结构化解析，再映射为富文本（表格保留框线）
             let content = try parse(source: source, ext: ext)
             return richFrom(content: content)
@@ -216,7 +220,7 @@ enum DocumentConverter {
             }
         case "html", "htm":
             let data = try Data(contentsOf: source)
-            return OOXMLParser.parse(data: data, mode: .html)
+            return HTMLRichParser.parseContent(data: data, baseURL: source.deletingLastPathComponent())
         case "txt", "md", "csv":
             let rawData = try Data(contentsOf: source)
             let text = String(data: rawData, encoding: .utf8)

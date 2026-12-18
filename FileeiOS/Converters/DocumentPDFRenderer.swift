@@ -84,35 +84,9 @@ enum DocumentPDFRenderer {
                 case .paragraph(let p):
                     // 段前距
                     if p.spaceBefore > 0 { y += CGFloat(p.spaceBefore) }
-                    let fontSize = p.runs.first?.fontSize.map { CGFloat($0) }
-                        ?? CGFloat(headingSize(p.headingLevel, base: baseFont))
-                    let bold = p.headingLevel > 0 || (p.runs.first?.bold ?? false)
-                    var font = UIFont.systemFont(ofSize: fontSize)
-                    if bold {
-                        font = UIFont.boldSystemFont(ofSize: fontSize)
-                    }
-                    if p.runs.first?.italic ?? false {
-                        font = UIFont.italicSystemFont(ofSize: fontSize)
-                    }
-                    let color = p.runs.first?.color.map(uiColor) ?? UIColor.black
-                    let indent = CGFloat(p.indentLeft + p.firstLineIndent)
-                    let attributes: [NSAttributedString.Key: Any] = [
-                        .font: font, .foregroundColor: color
-                    ]
-                    let lines = wrapRichText(p.text, font: font, maxWidth: maxWidth - indent)
-                    let lineH = font.lineHeight + 2
-
-                    if lines.isEmpty {
-                        y += lineH
-                    } else {
-                        for (idx, line) in lines.enumerated() {
-                            newPageIfNeeded(lineH)
-                            let x = left + (idx == 0 ? indent : CGFloat(p.indentLeft))
-                            drawAligned(line, in: CGRect(x: x, y: y, width: maxWidth - (idx == 0 ? indent : CGFloat(p.indentLeft)), height: lineH),
-                                        align: p.align, attributes: attributes)
-                            y += lineH
-                        }
-                    }
+                    drawRichParagraph(p, at: &y, left: left, maxWidth: maxWidth,
+                                      bottom: bottom, pageTop: CGFloat(page.marginTop),
+                                      ctx: ctx, baseFont: baseFont)
                     if p.spaceAfter > 0 { y += CGFloat(p.spaceAfter) }
 
                 case .table(let table):
@@ -199,6 +173,116 @@ enum DocumentPDFRenderer {
         }
         y += 6
         return y
+    }
+
+    /// 绘制带行内混排样式的段落：按 run 分别折行、累积坐标，支持对齐/缩进/分页。
+    private static func drawRichParagraph(_ p: RichParagraph, at y: inout CGFloat,
+                                          left: CGFloat, maxWidth: CGFloat, bottom: CGFloat,
+                                          pageTop: CGFloat,
+                                          ctx: UIGraphicsPDFRendererContext, baseFont: Double) {
+        let baseSize = p.runs.first?.fontSize.map { CGFloat($0) }
+            ?? CGFloat(headingSize(p.headingLevel, base: baseFont))
+        func font(for run: StyledRun) -> UIFont {
+            let size = run.fontSize.map { CGFloat($0) } ?? baseSize
+            if p.headingLevel > 0 || run.bold {
+                return UIFont.boldSystemFont(ofSize: size)
+            }
+            if run.italic {
+                return UIFont.italicSystemFont(ofSize: size)
+            }
+            return UIFont.systemFont(ofSize: size)
+        }
+
+        // 构建视觉行：每行是若干 (文本, run) 片段
+        typealias Piece = (text: String, run: StyledRun)
+        var lines: [[Piece]] = [[]]
+        var lineWidth: [CGFloat] = [0]
+        let firstIndent = CGFloat(p.indentLeft + p.firstLineIndent)
+        let restIndent = CGFloat(p.indentLeft)
+
+        func availableWidth(forLine idx: Int) -> CGFloat {
+            maxWidth - (idx == 0 ? firstIndent : restIndent)
+        }
+
+        for run in p.runs {
+            let f = font(for: run)
+            let attr: [NSAttributedString.Key: Any] = [.font: f]
+            // 逐字符折行（支持中文），把片段落到当前行
+            var buf = ""
+            for ch in run.text {
+                if ch == "\n" {
+                    if !buf.isEmpty {
+                        lines[lines.count - 1].append((buf, run))
+                        lineWidth[lineWidth.count - 1] += (buf as NSString).size(withAttributes: attr).width
+                        buf = ""
+                    }
+                    lines.append([]); lineWidth.append(0)
+                    continue
+                }
+                let candidate = buf + String(ch)
+                let w = (candidate as NSString).size(withAttributes: attr).width
+                let currentIdx = lines.count - 1
+                if w > availableWidth(forLine: currentIdx) && !buf.isEmpty {
+                    lines[currentIdx].append((buf, run))
+                    lineWidth[currentIdx] += (buf as NSString).size(withAttributes: attr).width
+                    lines.append([]); lineWidth.append(0)
+                    buf = String(ch)
+                } else {
+                    buf = candidate
+                }
+            }
+            if !buf.isEmpty {
+                let currentIdx = lines.count - 1
+                lines[currentIdx].append((buf, run))
+                lineWidth[currentIdx] += (buf as NSString).size(withAttributes: attr).width
+            }
+        }
+
+        var maxLineH: CGFloat = baseSize * 1.4
+        for line in lines {
+            for piece in line { maxLineH = max(maxLineH, font(for: piece.run).lineHeight + 2) }
+        }
+
+        for (idx, line) in lines.enumerated() {
+            if line.isEmpty {
+                if idx == lines.count - 1 { break }
+                y += maxLineH
+                continue
+            }
+            if y + maxLineH > bottom {
+                ctx.beginPage()
+                y = pageTop
+            }
+            let indent = idx == 0 ? firstIndent : restIndent
+            let totalW = lineWidth[idx]
+            var x = left + indent
+            if p.align == .center {
+                x = left + indent + max(0, (maxWidth - indent - totalW) / 2)
+            } else if p.align == .right {
+                x = left + indent + max(0, maxWidth - indent - totalW)
+            } else if p.align == .justify, idx < lines.count - 1, line.count > 1 {
+                // 简易两端对齐：把富余宽度摊到片段间隙
+                let extra = max(0, maxWidth - indent - totalW) / CGFloat(line.count - 1)
+                for piece in line {
+                    let f = font(for: piece.run)
+                    let color = piece.run.color.map(uiColor) ?? UIColor.black
+                    (piece.text as NSString).draw(at: CGPoint(x: x, y: y),
+                        withAttributes: [.font: f, .foregroundColor: color])
+                    x += (piece.text as NSString).size(withAttributes: [.font: f]).width + extra
+                }
+                y += maxLineH
+                continue
+            }
+            for piece in line {
+                let f = font(for: piece.run)
+                let color = piece.run.color.map(uiColor) ?? UIColor.black
+                var attrs: [NSAttributedString.Key: Any] = [.font: f, .foregroundColor: color]
+                if piece.run.underline { attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+                (piece.text as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: attrs)
+                x += (piece.text as NSString).size(withAttributes: [.font: f]).width
+            }
+            y += maxLineH
+        }
     }
 
     /// 按对齐方式在给定矩形内绘制单行
