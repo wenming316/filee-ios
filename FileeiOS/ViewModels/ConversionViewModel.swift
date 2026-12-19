@@ -9,6 +9,8 @@ final class ConversionViewModel: ObservableObject {
     @Published var selectedFormat: ConversionFormat?
     @Published var isConverting = false
     @Published var toast: String?
+    /// 微信文章抓取进度（nil 表示未在抓取），0...1
+    @Published var fetchProgress: Double? = nil
 
     private let settingsStore: SettingsStore
     private var settings: AppSettings { settingsStore.settings }
@@ -43,6 +45,28 @@ final class ConversionViewModel: ObservableObject {
         }
         if !jobs.isEmpty {
             applyFormatToAll(selectedFormat ?? Formats.imageTargets[0])
+        }
+    }
+
+    /// 抓取微信公众号文章 -> 自包含 HTML -> 加入转换队列（默认转 PDF，可再选其它目标）。
+    /// 抓取在各图片下载任务间回调进度，UI 用 fetchProgress 展示。
+    func importWeChatArticle(_ link: String) async {
+        guard !link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            toast = "请先粘贴公众号文章链接"
+            return
+        }
+        fetchProgress = 0
+        do {
+            let htmlURL = try await WeChatArticleConverter.convert(urlString: link) { [weak self] progress in
+                Task { @MainActor in self?.fetchProgress = progress }
+            }
+            fetchProgress = nil
+            // 作为“文档”加入队列；Formats 已识别 .html，默认目标即 PDF
+            addSources([htmlURL])
+            toast = "已抓取文章并加入队列，可直接转 PDF"
+        } catch {
+            fetchProgress = nil
+            toast = error.localizedDescription
         }
     }
 

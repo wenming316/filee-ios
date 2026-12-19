@@ -9,6 +9,8 @@ struct ContentView: View {
     @State private var showFileImporter = false
     @State private var showPhotoPicker = false
     @State private var showSettings = false
+    @State private var showWeChatInput = false
+    @State private var weChatLink = ""
 
     private var accent: Color { Color(hex: settingsStore.settings.accentColorHex) }
 
@@ -48,6 +50,21 @@ struct ContentView: View {
             .tint(accent)
             .sheet(isPresented: $showSettings) {
                 SettingsView().environmentObject(settingsStore)
+            }
+            // 微信公众号文章转 PDF：粘贴文章链接 -> 抓取清洗 -> 加入队列
+            .alert("微信公众号文章转 PDF", isPresented: $showWeChatInput) {
+                TextField("粘贴 mp.weixin.qq.com 文章链接", text: $weChatLink)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.URL)
+                    .autocorrectionDisabled()
+                Button("取消", role: .cancel) { weChatLink = "" }
+                Button("抓取") {
+                    let link = weChatLink
+                    weChatLink = ""
+                    Task { await vm.importWeChatArticle(link) }
+                }
+            } message: {
+                Text("将自动抓取正文与图片并转为可离线阅读的 PDF。部分仅微信内可见的文章可能抓取失败。")
             }
             // 关键：真机 iPhone 上 SwiftUI .fileImporter 的"打开"按钮会置灰、无法选中文件。
             // 改用 UIKit 原生 UIDocumentPickerViewController（DocumentPicker）稳定可用。
@@ -106,22 +123,43 @@ struct ContentView: View {
     // MARK: - 导入按钮
 
     private var importButtons: some View {
-        HStack(spacing: 12) {
-            Button {
-                showFileImporter = true
-            } label: {
-                Label("从文件App导入", systemImage: "folder.badge.plus")
-                    .frame(maxWidth: .infinity)
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                Button {
+                    showFileImporter = true
+                } label: {
+                    Label("从文件App导入", systemImage: "folder.badge.plus")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+
+                Button {
+                    showPhotoPicker = true
+                } label: {
+                    Label("相册", systemImage: "photo.on.rectangle")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
             }
-            .buttonStyle(.borderedProminent)
 
             Button {
-                showPhotoPicker = true
+                showWeChatInput = true
             } label: {
-                Label("相册", systemImage: "photo.on.rectangle")
+                Label("微信文章转 PDF", systemImage: "message.badge.circle.fill")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
+            .disabled(vm.fetchProgress != nil)
+
+            // 抓取进度（0...1）
+            if let progress = vm.fetchProgress {
+                VStack(spacing: 6) {
+                    ProgressView(value: progress)
+                    Text("正在抓取文章与图片… \(Int(progress * 100))%")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
         }
         .sheet(isPresented: $showPhotoPicker) {
             PhotoPicker { urls in vm.addSources(urls) }
