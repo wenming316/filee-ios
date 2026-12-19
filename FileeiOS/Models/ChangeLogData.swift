@@ -14,6 +14,11 @@ enum ChangeLogData {
 
     /// 全部版本记录（新 → 旧）
     static let releases: [Release] = [
+        Release(version: "1.5.1", date: "2026-12-19", title: "修复分享回跳", changes: [
+            "修复微信分享选 Filee 后「闪一下回微信、不进 App」：扩展改为显示明确的「打开 Filee」按钮，由点击触发回跳",
+            "自动回跳失败时不再直接关闭扩展，保留按钮并提示可回主屏幕手动打开",
+            "补齐冷启动与深链回跳时的剪贴板读取，自签环境内容不再丢失"
+        ]),
         Release(version: "1.5.0", date: "2026-12-19", title: "分享体验与版本日志", changes: [
             "分享给 Filee 后，首页新增明显的处理状态提示，明确显示「已收到 / 正在抓取 / 已入队 / 失败」",
             "分享结果提供「立即转换」「重试」「关闭」入口，不再只看到空队列",
@@ -51,7 +56,7 @@ enum ChangeLogData {
 
     /// 当前 App 版本（来自 Bundle 的 CFBundleShortVersionString）
     static var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.5.0"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.5.1"
     }
 
     /// 当前构建号
