@@ -5,6 +5,7 @@ struct ContentView: View {
     @EnvironmentObject var vm: ConversionViewModel
     @EnvironmentObject var settingsStore: SettingsStore
     @ObservedObject private var externalFiles = ExternalFileCoordinator.shared
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var showFileImporter = false
     @State private var showPhotoPicker = false
@@ -97,8 +98,19 @@ struct ContentView: View {
             .onReceive(externalFiles.$pendingURLs) { urls in
                 if !urls.isEmpty { drainExternalFiles() }
             }
-            .onAppear { drainExternalFiles() }
+            .onAppear { checkExternalInput() }
+            // 从分享扩展回跳 / 后台回到前台时再查一次共享容器（深链可能没带到数据）
+            .onChange(of: scenePhase) { phase in
+                if phase == .active { checkExternalInput() }
+            }
         }
+    }
+
+    /// 统一检查外部输入：先读 App Group 共享容器（分享扩展的可靠通道），
+    /// 再 drain 深链 / onOpenURL 暂存的 URL，一起交给 VM 分流处理。
+    private func checkExternalInput() {
+        externalFiles.drainAppGroupHandoff()
+        drainExternalFiles()
     }
 
     private func drainExternalFiles() {

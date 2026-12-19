@@ -12,8 +12,10 @@ import UniformTypeIdentifiers
 /// 分享面板里展示的图标来自 CFBundleDisplayName / NSExtension 配置，见 project.yml。
 final class ShareViewController: UIViewController {
 
-    // App Group 未启用时退化为 URL scheme 直传，保证自签也能用。
-    private static let appGroupID: String? = nil
+    // App Group 共享容器：扩展把分享内容写进去，主 App 启动/回前台时读取。
+    // 这是比 URL scheme 回跳更可靠的数据通道——深链只用来唤起 App，
+    // 数据本身落在共享容器里，不受冷启动 / Scene URL 丢失影响。
+    private static let appGroupID = "group.com.filee.ios.shared"
 
     private let statusLabel: UILabel = {
         let l = UILabel()
@@ -84,49 +86,82 @@ final class ShareViewController: UIViewController {
     private func dispatch(urls: [URL], text: String?) {
         // 1) 优先处理网页链接
         if let web = urls.first(where: { ["http", "https"].contains($0.scheme?.lowercased() ?? "") }) {
-            openMainApp(deepLink: Self.webDeepLink(web))
+            handOff(webURL: web)
             return
         }
         // 2) 文本里提取第一个链接
         if let text, let link = Self.firstURL(in: text) {
-            openMainApp(deepLink: Self.webDeepLink(link))
+            handOff(webURL: link)
             return
         }
-        // 3) 文件 URL（html / doc / pdf 等）——直接以深链传给主 App 导入
+        // 3) 文件 URL（html / doc / pdf 等）
         if let fileURL = urls.first(where: { $0.isFileURL }) {
-            openMainApp(deepLink: Self.fileDeepLink(fileURL))
+            handOff(fileURL: fileURL)
             return
         }
         statusLabel.text = "未识别到可转换的链接或文件"
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
             self?.extensionContext?.completeRequest(returningItems: nil, completionHandler: nil)
         }
     }
 
+    /// 可靠交接：双通道并行——
+    /// 1) 写入 App Group 共享容器（主 App 启动/回前台读取，最可靠）；
+    /// 2) 深链携带数据直接唤起（App Group 不可用时的兜底，如免费账号自签）。
+    /// 两条路主 App 都能处理，且 VM 侧按 URL 去重/按状态覆盖，不会重复。
+    private func handOff(webURL: URL) {
+        Self.writeToAppGroup(["kind": "url", "value": webURL.absoluteString])
+        // 兜底深链：URL 编码进 query
+        var c = URLComponents(string: "filee://open")
+        c?.queryItems = [URLQueryItem(name: "url", value: webURL.absoluteString)]
+        openMainApp(deepLink: c?.url)
+    }
+
+    private func handOff(fileURL: URL) {
+        // 文件先复制到 App Group 容器，主 App 直接从共享目录读取（跨进程 file:// 权限不可靠）
+        var payload: [String: String] = ["kind": "file", "value": fileURL.absoluteString]
+        if let container = Self.appGroupContainerURL {
+            let inbox = container.appendingPathComponent("Inbox", isDirectory: true)
+            try? FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+            let name = fileURL.lastPathComponent.isEmpty ? "shared-\(Int(Date().timeIntervalSince1970))" : fileURL.lastPathComponent
+            let dest = inbox.appendingPathComponent(name)
+            let didStart = fileURL.startAccessingSecurityScopedResource()
+            let ok = (try? FileManager.default.copyItem(at: fileURL, to: dest)) != nil
+                || ((try? Data(contentsOf: fileURL)).flatMap { try? $0.write(to: dest) } != nil)
+            if didStart { fileURL.stopAccessingSecurityScopedResource() }
+            if ok { payload["value"] = dest.path }
+        }
+        Self.writeToAppGroup(payload)
+        // 兜底深链：文件路径编码进 query（跨进程 file:// 权限可能失效，但聊胜于无）
+        var c = URLComponents(string: "filee://open")
+        c?.queryItems = [URLQueryItem(name: "file", value: payload["value"] ?? fileURL.absoluteString)]
+        openMainApp(deepLink: c?.url)
+    }
+
+    private static var appGroupContainerURL: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID)
+    }
+
+    /// 把交接数据写入 App Group 的 UserDefaults（带时间戳，主 App 据此判新旧）
+    private static func writeToAppGroup(_ payload: [String: String]) {
+        guard let defaults = UserDefaults(suiteName: appGroupID) else { return }
+        var item = payload
+        item["ts"] = String(Date().timeIntervalSince1970)
+        defaults.set(item, forKey: "pendingHandoff")
+        defaults.synchronize()
+    }
+
+    /// 唤起主 App：优先用带数据的深链（App Group 不可用时的兜底），否则用纯信号。
     private func openMainApp(deepLink: URL?) {
-        guard let url = deepLink else {
-            extensionContext?.completeRequest(returningItems: nil, completionHandler: nil)
-            return
-        }
         statusLabel.text = "已交给 Filee 处理"
-        extensionContext?.open(url) { [weak self] success in
+        let signal = deepLink ?? URL(string: "filee://open")!
+        extensionContext?.open(signal) { [weak self] _ in
             self?.extensionContext?.completeRequest(returningItems: nil, completionHandler: nil)
-            _ = success
         }
-    }
-
-    // MARK: - 深链构造
-
-    private static func webDeepLink(_ url: URL) -> URL? {
-        var c = URLComponents(string: "filee://open")
-        c?.queryItems = [URLQueryItem(name: "url", value: url.absoluteString)]
-        return c?.url
-    }
-
-    private static func fileDeepLink(_ url: URL) -> URL? {
-        var c = URLComponents(string: "filee://open")
-        c?.queryItems = [URLQueryItem(name: "file", value: url.absoluteString)]
-        return c?.url
+        // 兜底：无论 open 回调是否触发，1.5s 后都关闭扩展，避免卡在扩展界面
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            self?.extensionContext?.completeRequest(returningItems: nil, completionHandler: nil)
+        }
     }
 
     private static func firstURL(in text: String) -> URL? {

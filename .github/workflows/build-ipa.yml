@@ -82,16 +82,28 @@ jobs:
             exit 1
           fi
           echo "APP=$APP"
-          # 先单独签内嵌的分享扩展（如存在），再签主 App。
-          # 扩展必须在 Info.plist/embedded 中，否则分享面板不会出现 Filee。
+          # App Group 依赖 entitlement：CODE_SIGNING_ALLOWED=NO 编译时不会嵌入，
+          # 必须在这里用 --entitlements 显式签入，否则主 App 与扩展无法共享容器。
+          # 注意不能用 --deep 签主 App——它会用主 App 权限覆盖扩展签名，
+          # 导致扩展丢失 App Group entitlement。先签最内层，再签外层（不用 --deep）。
           find "$APP/PlugIns" -name "*.appex" -maxdepth 1 2>/dev/null | while read APPEX; do
             echo "Signing extension: $APPEX"
-            codesign --force --sign - "$APPEX"
+            if [ -f FileeShare/FileeShare.entitlements ]; then
+              codesign --force --sign - --entitlements FileeShare/FileeShare.entitlements "$APPEX"
+            else
+              codesign --force --sign - "$APPEX"
+            fi
           done
-          codesign --force --deep --sign - "$APP"
+          if [ -f FileeiOS/FileeiOS.entitlements ]; then
+            codesign --force --sign - --entitlements FileeiOS/FileeiOS.entitlements "$APP"
+          else
+            codesign --force --sign - "$APP"
+          fi
           echo "=== 校验内嵌扩展 ==="
           ls -la "$APP/PlugIns" 2>/dev/null || echo "警告：无 PlugIns 目录"
-          codesign --verify --deep --strict "$APP" 2>&1 || true
+          echo "=== 校验 App Group entitlement ==="
+          codesign -d --entitlements :- "$APP" 2>/dev/null | grep -A2 "application-groups" || true
+          codesign --verify --strict "$APP" 2>&1 || true
 
       - name: Package IPA
         run: |

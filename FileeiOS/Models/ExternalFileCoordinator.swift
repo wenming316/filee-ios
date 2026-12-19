@@ -61,4 +61,38 @@ final class ExternalFileCoordinator: ObservableObject {
     func dismissNotice() {
         shareNotice = nil
     }
+
+    // MARK: - App Group 共享容器交接（分享扩展 -> 主 App 的可靠通道）
+
+    private static let appGroupID = "group.com.filee.ios.shared"
+    private static let handoffKey = "pendingHandoff"
+
+    /// 从 App Group 读取分享扩展写入的交接数据，转成 URL 入队。
+    /// 在 App 启动、回到前台、onOpenURL 三处调用，确保不漏。
+    @discardableResult
+    func drainAppGroupHandoff() -> Bool {
+        guard let defaults = UserDefaults(suiteName: Self.appGroupID),
+              let item = defaults.dictionary(forKey: Self.handoffKey) as? [String: String],
+              let kind = item["kind"], let value = item["value"] else {
+            return false
+        }
+        // 先清除，避免重复处理
+        defaults.removeObject(forKey: Self.handoffKey)
+        defaults.synchronize()
+
+        var url: URL?
+        if kind == "url", value.hasPrefix("http") {
+            url = URL(string: value)
+        } else if kind == "file" {
+            // 共享容器里的文件路径 / 或 file:// URL
+            if value.hasPrefix("file://") {
+                url = URL(string: value)
+            } else {
+                url = URL(fileURLWithPath: value)
+            }
+        }
+        guard let url else { return false }
+        enqueue([url])
+        return true
+    }
 }

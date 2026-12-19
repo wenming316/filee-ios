@@ -12,8 +12,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        let coordinator = ExternalFileCoordinator.shared
+        coordinator.drainAppGroupHandoff()
         if let url = launchOptions?[.url] as? URL {
-            ExternalFileCoordinator.shared.enqueue([url])
+            coordinator.enqueue([url])
         }
         return true
     }
@@ -24,7 +26,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         open url: URL,
         options: [UIApplication.OpenURLOptionsKey: Any] = [:]
     ) -> Bool {
-        ExternalFileCoordinator.shared.enqueue([url])
+        let coordinator = ExternalFileCoordinator.shared
+        // 分享扩展回跳时优先读 App Group 共享容器（数据通道），深链仅作唤醒信号
+        coordinator.drainAppGroupHandoff()
+        coordinator.enqueue([url])
         return true
     }
 

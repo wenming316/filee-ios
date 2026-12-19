@@ -15,6 +15,8 @@ final class ConversionViewModel: ObservableObject {
     /// 外部分享/打开最近一次传入的 URL（用于重试）
     private var lastExternalURLs: [URL] = []
     private var externalFiles = ExternalFileCoordinator.shared
+    /// App Group 与深链双通道可能送来同一 URL，短时间窗口内去重
+    private var recentlyHandled: [String: Date] = [:]
 
     private let settingsStore: SettingsStore
     private var settings: AppSettings { settingsStore.settings }
@@ -59,6 +61,13 @@ final class ConversionViewModel: ObservableObject {
             toast = "请先粘贴公众号文章链接"
             return
         }
+        // 双通道（App Group + 深链）可能送来同一链接，10 秒内只抓一次；
+        // 但手动重试时 retryLastExternal 会清掉去重，保证可重试。
+        let key = "web:" + link
+        if let last = recentlyHandled[key], Date().timeIntervalSince(last) < 10 {
+            return
+        }
+        recentlyHandled[key] = Date()
         fetchProgress = 0
         externalFiles.updateNotice(.fetching)
         do {
@@ -84,6 +93,8 @@ final class ConversionViewModel: ObservableObject {
             toast = "没有可重试的分享内容"
             return
         }
+        // 清除去重记录，保证重试真正重新抓取
+        recentlyHandled.removeAll()
         await importExternalURLs(lastExternalURLs)
     }
 
@@ -91,25 +102,30 @@ final class ConversionViewModel: ObservableObject {
     /// - http/https 链接：视为网页（公众号文章），走抓取清洗流程；
     /// - 其余（file://、Inbox 文件）：走文件复制导入。
     func importExternalURLs(_ urls: [URL]) async {
-        // 保存原始 URL 供重试
-        if !urls.isEmpty { lastExternalURLs = urls }
+        var webLinks: [String] = []
         var fileURLs: [URL] = []
         for url in urls {
             let scheme = (url.scheme ?? "").lowercased()
             if scheme == "http" || scheme == "https" {
-                await importWeChatArticle(url.absoluteString)
+                webLinks.append(url.absoluteString)
             } else if scheme == "filee" {
-                // 分享扩展回跳：filee://open?url=<网页链接> 或 filee://open?file=<文件>
+                // 分享扩展回跳：filee://open?url= / ?file= 是兜底直传；
+                // 纯 filee://open 只是“唤起信号”（数据走 App Group），静默跳过。
                 if let sharedFile = Self.deepLinkFile(from: url), let fu = URL(string: sharedFile) {
                     fileURLs.append(fu)
                 } else if let link = Self.extractDeepLink(from: url) {
-                    await importWeChatArticle(link)
-                } else {
-                    externalFiles.updateNotice(.failed("未能识别分享内容，请重新分享"))
+                    webLinks.append(link)
                 }
             } else {
                 fileURLs.append(url)
             }
+        }
+        // 解析出实际内容后保存，供重试使用（这些都是可重新处理的真实 URL）
+        if !webLinks.isEmpty || !fileURLs.isEmpty {
+            lastExternalURLs = webLinks.compactMap(URL.init(string:)) + fileURLs
+        }
+        for link in webLinks {
+            await importWeChatArticle(link)
         }
         if !fileURLs.isEmpty {
             importExternalFiles(fileURLs)

@@ -34,6 +34,8 @@ targets:
     type: application
     platform: iOS
     deploymentTarget: "16.0"
+    entitlements:
+      path: FileeiOS/FileeiOS.entitlements
     sources:
       - path: FileeiOS
     dependencies:
@@ -174,6 +176,8 @@ targets:
     type: app-extension
     platform: iOS
     deploymentTarget: "16.0"
+    entitlements:
+      path: FileeShare/FileeShare.entitlements
     sources:
       - path: FileeShare
     settings:
