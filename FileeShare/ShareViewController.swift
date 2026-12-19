@@ -232,7 +232,7 @@ final class ShareViewController: UIViewController {
 
     private func attemptOpen(auto: Bool) {
         guard let url = pendingDeepLink, !didHandOff else { return }
-        let success = extensionContext?.open(url) { [weak self] ok in
+        extensionContext?.open(url) { [weak self] ok in
             guard let self else { return }
             if ok {
                 self.didHandOff = true
@@ -243,7 +243,7 @@ final class ShareViewController: UIViewController {
                     self.hintLabel.text = "若仍无法跳转，请回主屏幕手动打开 Filee，内容已保存并会自动导入。"
                 }
             }
-        } ?? false
+        }
 
         // completion 在自签环境可能不回调：手动点击后 2s 仍未完成则给出兜底提示，但不关闭扩展
         if !auto {
@@ -252,7 +252,6 @@ final class ShareViewController: UIViewController {
                 self.hintLabel.text = "如仍未跳转，请回主屏幕手动打开 Filee，内容会自动导入。"
             }
         }
-        _ = success
     }
 
     @objc private func cancelTapped() {
