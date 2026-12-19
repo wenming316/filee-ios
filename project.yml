@@ -16,8 +16,8 @@ settings:
   base:
     SWIFT_VERSION: "5.9"
     CODE_SIGN_STYLE: Manual
-    CURRENT_PROJECT_VERSION: 10
-    MARKETING_VERSION: 1.6.2
+    CURRENT_PROJECT_VERSION: 11
+    MARKETING_VERSION: 1.6.3
     TARGETED_DEVICE_FAMILY: "1,2"
     SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
@@ -197,9 +197,14 @@ targets:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).ShareViewController"
           NSExtensionAttributes:
+            # 关键（v1.6.3）：不要声明文件支持！
+            # 若 Share Extension 声明 SupportsFile，则"用 Filee 打开"文件会命中
+            # 扩展沙盒（与主 App 隔离），ad-hoc 自签下 App Group/回跳/剪贴板全断，
+            # 文件永远传不到主 App，且系统不会落盘到 Documents/Inbox。
+            # 移除文件支持后，文件走主 App 的 document open：系统把文件复制到
+            # Documents/Inbox，App 启动/回前台扫描该目录导入——不依赖任何跨进程通道。
+            # 本扩展只处理网页链接/文本（微信文章 → 复制链接 → 从剪贴板导入）。
             NSExtensionActivationRule:
               NSExtensionActivationSupportsWebURLWithMaxCount: 1
               NSExtensionActivationSupportsText: true
               NSExtensionActivationSupportsWebPageWithMaxCount: 1
-              NSExtensionActivationSupportsFileWithMaxCount: 1
-              NSExtensionActivationSupportsImageWithMaxCount: 0

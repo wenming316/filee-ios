@@ -129,15 +129,23 @@ struct ContentView: View {
         }
     }
 
-    /// 「从剪贴板导入」按钮：用户点击时读剪贴板（交互上下文，系统允许读取）。
-    /// 兼容分享扩展写入的带标记内容，和用户手动复制的纯文章链接。
-    private func handleClipboardImport() {
-        let count = externalFiles.importFromClipboard()
-        if count > 0 {
-            drainExternalFiles()
-        } else {
-            // 剪贴板为空或内容无法识别，给出明确反馈
-            externalFiles.updateNotice(.failed("剪贴板中没有可导入的内容：文件请先在分享面板选 Filee 并点「复制文件内容」；文章请复制链接"))
+    /// 「检查外部文件」按钮（v1.6.3）：用户点击时主动扫描所有外部输入通道。
+    /// 文档类文件在"用其他应用打开"后由系统复制到 Documents/Inbox —— 该目录扫描
+    /// 不依赖任何 URL 回调时机，是自签环境下最可靠的通道。剪贴板在用户点击的
+    /// 交互上下文读取，系统允许（文章链接 / 文件 Base64）。
+    private func handleCheckExternal() {
+        externalFiles.dismissNotice()
+        // 1) 扫 Documents/Inbox —— document open 落盘目录，最可靠
+        let inboxFiles = externalFiles.drainInboxFiles()
+        // 2) App Group 共享容器（付费签名可靠）
+        let groupOK = externalFiles.drainAppGroupHandoff()
+        // 3) 剪贴板（文章链接 / 文件 Base64，交互上下文读取）
+        let clipboardCount = externalFiles.importFromClipboard()
+        let got = inboxFiles.count + clipboardCount + (groupOK ? 1 : 0)
+        // 4) drain 深链/onOpenURL 暂存的 URL
+        drainExternalFiles()
+        if got == 0 {
+            externalFiles.updateNotice(.failed("没有检测到外部文件。请把文件用「用其他应用打开」选 Filee，或复制文章链接后回这里点本按钮。"))
         }
     }
 
@@ -288,11 +296,12 @@ struct ContentView: View {
             .buttonStyle(.bordered)
             .disabled(vm.fetchProgress != nil)
 
-            // 自签环境自动回跳不可靠：分享后在 Filee 里点此按钮读取剪贴板导入
+            // v1.6.3：显式检查外部文件入口。"用其他应用打开"传的文件由系统落盘到
+            // Documents/Inbox，点此按钮主动扫描导入；同时兼容剪贴板文章链接。
             Button {
-                handleClipboardImport()
+                handleCheckExternal()
             } label: {
-                Label("从剪贴板导入（分享后点这里）", systemImage: "clipboard")
+                Label("检查外部文件（打开后点这里）", systemImage: "arrow.triangle.2.circlepath.circle")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)

@@ -101,7 +101,7 @@ final class ShareViewController: UIViewController {
 
     private let guideLabel: UILabel = {
         let l = UILabel()
-        l.text = "点「复制内容」后打开 Filee，在首页点「从剪贴板导入」。"
+        l.text = "文章：点「复制文章链接」→ 打开 Filee → 首页「检查外部文件」。文件请在「文件」App 里选 Filee 用「用其他应用打开」，会自动导入。"
         l.textAlignment = .center
         l.numberOfLines = 0
         l.textColor = .tertiaryLabel
