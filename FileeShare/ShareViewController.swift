@@ -1,24 +1,48 @@
 import UIKit
 import UniformTypeIdentifiers
 
-/// Filee 分享扩展：让 Filee 出现在微信/浏览器等 App 的「用其他应用打开 / 分享」面板。
+/// Filee 分享扩展：让 Filee 出现在微信/文件 App 等「分享 / 用其他应用打开」面板。
 ///
-/// 关键修复（1.5.2）：
-/// 自签（sideload）环境下两条自动通道都不可靠——
-///   - 自定义 URL Scheme（filee://）回跳主 App 常被系统拒绝；
-///   - iOS 16+ 跨 App「静默」读剪贴板会被粘贴权限拦截，返回空内容。
-/// 因此改为以用户显式交互为主的可靠交接：
-///   1) 收到内容后把纯链接/文件写进剪贴板，并把链接直接显示出来；
-///   2) 提供「复制文章链接」按钮（用户点击复制，必成功）；
-///   3) 提供「打开 Filee」按钮尝试回跳（成功则最快，失败也不影响复制兜底）；
-///   4) 引导用户：打开 Filee 后点首页「从剪贴板导入」即可（用户点击时读剪贴板被系统允许）。
+/// 关键修复（1.6.1）：
+/// 自签（ad-hoc）环境下，分享扩展与主 App 是两个独立沙盒，三条自动通道全部失效：
+///   - App Group 容器：entitlement 未随 ad-hoc profile 签入，containerURL 访问失败；
+///   - 自定义 URL Scheme 回跳：系统拒绝打开；
+///   - 剪贴板传"文件路径"：路径指向扩展沙盒，主 App 读不到文件本体。
+/// 因此文件分享改为：**在扩展内把文件内容读出来 -> Base64 编码进剪贴板**，
+/// 主 App 的「从剪贴板导入」解码还原成真实文件，完全不依赖跨进程路径。
+/// 网页链接仍走「复制文章链接」（纯文本，剪贴板可靠）。
 final class ShareViewController: UIViewController {
 
     private static let appGroupID = "group.com.filee.ios.shared"
+    /// 文件 Base64 剪贴板标记
+    static let b64Marker = "FILEE_SHARE_B64:"
+    /// 单文件上限（原始字节）：Base64 膨胀 33%，过大不宜放剪贴板
+    private static let maxFileBytes = 20 * 1024 * 1024
 
-    /// 分享进来的纯 URL 字符串（用于「复制链接」）
+    /// 采集状态（引用类型，便于异步回调内修改）
+    private final class CollectState {
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var webURL: URL?
+        var fileData: Data?
+        var fileName: String?
+        var text: String?
+
+        func setWeb(_ u: URL) {
+            lock.lock(); if webURL == nil { webURL = u }; lock.unlock()
+        }
+        func setFile(data: Data?, name: String?) {
+            lock.lock()
+            if fileData == nil, let d = data { fileData = d; fileName = name }
+            lock.unlock()
+        }
+        func setText(_ s: String) {
+            lock.lock(); if text == nil { text = s }; lock.unlock()
+        }
+    }
+
     private var shareValue: String?
-    /// 待回跳的深链
+    private var isFileShare = false
     private var pendingDeepLink: URL?
     private var didHandOff = false
 
@@ -65,7 +89,7 @@ final class ShareViewController: UIViewController {
 
     private let copyButton: UIButton = {
         let b = UIButton(type: .system)
-        b.setTitle("复制文章链接", for: .normal)
+        b.setTitle("复制内容", for: .normal)
         b.setTitleColor(.systemBlue, for: .normal)
         b.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
         b.backgroundColor = .systemBlue.withAlphaComponent(0.10)
@@ -77,7 +101,7 @@ final class ShareViewController: UIViewController {
 
     private let guideLabel: UILabel = {
         let l = UILabel()
-        l.text = "若跳转失败：点上方「复制文章链接」，再打开 Filee，点首页「从剪贴板导入」。"
+        l.text = "点「复制内容」后打开 Filee，在首页点「从剪贴板导入」。"
         l.textAlignment = .center
         l.numberOfLines = 0
         l.textColor = .tertiaryLabel
@@ -144,39 +168,58 @@ final class ShareViewController: UIViewController {
     // MARK: - 接收分享数据
     private func handleInput() {
         let items = extensionContext?.inputItems as? [NSExtensionItem] ?? []
-        let group = DispatchGroup()
-        var collectedURLs: [URL] = []
-        var collectedText: String?
-        let lock = NSLock()
+        let state = CollectState()
 
         for item in items {
             for provider in item.attachments ?? [] {
-                if provider.hasItemConformingToTypeIdentifier("public.url") {
-                    group.enter()
-                    provider.loadItem(forTypeIdentifier: "public.url", options: nil) { obj, _ in
+                // 1) 文件（带 URL）：读出文件内容本体，而不是只留路径
+                if provider.hasItemConformingToTypeIdentifier("public.file-url") {
+                    state.group.enter()
+                    provider.loadItem(forTypeIdentifier: "public.file-url", options: nil) { obj, _ in
                         let url = obj as? URL ?? (obj as? String).flatMap(URL.init(string:))
-                        if let u = url { lock.lock(); collectedURLs.append(u); lock.unlock() }
-                        group.leave()
+                        if let url, url.isFileURL {
+                            let scoped = url.startAccessingSecurityScopedResource()
+                            let data = try? Data(contentsOf: url)
+                            if scoped { url.stopAccessingSecurityScopedResource() }
+                            state.setFile(data: data, name: url.lastPathComponent)
+                        }
+                        state.group.leave()
                     }
-                } else if provider.hasItemConformingToTypeIdentifier("public.plain-text") {
-                    group.enter()
+                }
+                // 2) 网页链接（http/https）
+                else if provider.hasItemConformingToTypeIdentifier("public.url") {
+                    state.group.enter()
+                    provider.loadItem(forTypeIdentifier: "public.url", options: nil) { obj, _ in
+                        var u: URL?
+                        if let url = obj as? URL, !url.isFileURL { u = url }
+                        else if let s = obj as? String { u = URL(string: s) }
+                        if let u, ["http", "https"].contains(u.scheme?.lowercased() ?? "") {
+                            state.setWeb(u)
+                        }
+                        state.group.leave()
+                    }
+                }
+                // 3) 纯文本（从中探测链接）
+                else if provider.hasItemConformingToTypeIdentifier("public.plain-text") {
+                    state.group.enter()
                     provider.loadItem(forTypeIdentifier: "public.plain-text", options: nil) { obj, _ in
-                        if let s = obj as? String { lock.lock(); collectedText = s; lock.unlock() }
-                        group.leave()
+                        if let s = obj as? String { state.setText(s) }
+                        state.group.leave()
                     }
-                } else if provider.hasItemConformingToTypeIdentifier("public.html") {
-                    group.enter()
-                    provider.loadItem(forTypeIdentifier: "public.html", options: nil) { obj, _ in
-                        if let u = obj as? URL { lock.lock(); collectedURLs.append(u); lock.unlock() }
-                        group.leave()
+                }
+                // 4) 原始数据（文件 App 某些分享只给 Data）
+                else if provider.hasItemConformingToTypeIdentifier("public.data") {
+                    state.group.enter()
+                    provider.loadItem(forTypeIdentifier: "public.data", options: nil) { obj, _ in
+                        state.setFile(data: obj as? Data, name: provider.suggestedName)
+                        state.group.leave()
                     }
                 }
             }
         }
 
-        group.notify(queue: .main) { [weak self] in
-            guard let self else { return }
-            self.dispatch(urls: collectedURLs, text: collectedText)
+        state.group.notify(queue: .main) { [weak self] in
+            self?.dispatch(state: state)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
             guard let self, self.shareValue == nil else { return }
@@ -184,54 +227,59 @@ final class ShareViewController: UIViewController {
         }
     }
 
-    private func dispatch(urls: [URL], text: String?) {
-        if let web = urls.first(where: { ["http", "https"].contains($0.scheme?.lowercased() ?? "") }) {
+    private func dispatch(state: CollectState) {
+        if let web = state.webURL {
             handOff(webURL: web)
             return
         }
-        if let text, let link = Self.firstURL(in: text) {
+        if let text = state.text, let link = Self.firstURL(in: text) {
             handOff(webURL: link)
             return
         }
-        if let fileURL = urls.first(where: { $0.isFileURL }) {
-            handOff(fileURL: fileURL)
+        if let data = state.fileData {
+            handOff(fileData: data, name: state.fileName)
             return
         }
         detailLabel.text = "未识别到可转换的链接或文件"
     }
 
-    /// 数据先落地（App Group + 剪贴板），再展示可操作界面。
+    /// 网页链接：纯文本可可靠放剪贴板
     private func handOff(webURL: URL) {
+        isFileShare = false
         shareValue = webURL.absoluteString
         let host = webURL.host ?? "链接"
         detailLabel.text = "已识别网页文章：" + host
-        Self.writeToAppGroup(["kind": "url", "value": webURL.absoluteString])
+        copyButton.setTitle("复制文章链接", for: .normal)
         UIPasteboard.general.string = "FILEE_SHARE_URL:" + webURL.absoluteString
         var c = URLComponents(string: "filee://open")
         c?.queryItems = [URLQueryItem(name: "url", value: webURL.absoluteString)]
         prepareUI(deepLink: c?.url)
     }
 
-    private func handOff(fileURL: URL) {
-        shareValue = fileURL.absoluteString
-        detailLabel.text = "已识别文件：" + fileURL.lastPathComponent
-        var payload: [String: String] = ["kind": "file", "value": fileURL.absoluteString]
-        if let container = Self.appGroupContainerURL {
-            let inbox = container.appendingPathComponent("Inbox", isDirectory: true)
-            try? FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
-            let name = fileURL.lastPathComponent.isEmpty ? "shared-\(Int(Date().timeIntervalSince1970))" : fileURL.lastPathComponent
-            let dest = inbox.appendingPathComponent(name)
-            let didStart = fileURL.startAccessingSecurityScopedResource()
-            let ok = (try? FileManager.default.copyItem(at: fileURL, to: dest)) != nil
-                || ((try? Data(contentsOf: fileURL)).flatMap { try? $0.write(to: dest) } != nil)
-            if didStart { fileURL.stopAccessingSecurityScopedResource() }
-            if ok { payload["value"] = dest.path }
+    /// 文件：内容本体 Base64 进剪贴板（自签环境下唯一可靠的跨进程通道）
+    private func handOff(fileData: Data, name: String?) {
+        isFileShare = true
+        guard fileData.count <= Self.maxFileBytes else {
+            titleLabel.text = "文件过大"
+            detailLabel.text = "文件超过 \(Self.maxFileBytes / 1024 / 1024)MB，无法经剪贴板传递；请保存到「文件」App 后用 Filee 打开。"
+            copyButton.setTitle("复制内容", for: .normal)
+            prepareUI(deepLink: nil)
+            return
         }
-        Self.writeToAppGroup(payload)
-        UIPasteboard.general.string = "FILEE_SHARE_FILE:" + (payload["value"] ?? fileURL.absoluteString)
-        var c = URLComponents(string: "filee://open")
-        c?.queryItems = [URLQueryItem(name: "file", value: payload["value"] ?? fileURL.absoluteString)]
-        prepareUI(deepLink: c?.url)
+        let fileName = (name?.isEmpty == false) ? name! : "shared-\(Int(Date().timeIntervalSince1970))"
+        let b64 = fileData.base64EncodedString()
+        var json = ""
+        if let jd = try? JSONSerialization.data(withJSONObject: ["name": fileName, "data": b64], options: []),
+           let s = String(data: jd, encoding: .utf8) {
+            json = s
+        }
+        let payload = Self.b64Marker + json
+        shareValue = payload
+        detailLabel.text = "已收到文件：\(fileName)（\(fileData.count / 1024) KB），点下方复制后导入。"
+        copyButton.setTitle("复制文件内容", for: .normal)
+        UIPasteboard.general.string = payload
+        // 纯唤醒信号，数据走剪贴板；不敢把 Base64 塞进深链/UserDefaults（体积过大）
+        prepareUI(deepLink: URL(string: "filee://open"))
     }
 
     private func prepareUI(deepLink: URL?) {
@@ -242,17 +290,21 @@ final class ShareViewController: UIViewController {
         cancelButton.isHidden = true
 
         // 便利尝试：延迟做一次自动回跳（成功则最快）；失败不影响复制兜底。
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            self?.attemptOpen(auto: true)
+        if deepLink != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.attemptOpen(auto: true)
+            }
         }
     }
 
     // MARK: - 按钮动作
     @objc private func copyButtonTapped() {
         guard let value = shareValue else { return }
-        // 用户点击触发的复制一定成功；复制纯 URL，便于粘贴到 Filee 首页输入框。
+        // 用户点击触发的复制一定成功
         UIPasteboard.general.string = value
-        detailLabel.text = "链接已复制，请打开 Filee 点「从剪贴板导入」"
+        detailLabel.text = isFileShare
+            ? "文件内容已复制，打开 Filee 点首页「从剪贴板导入」。"
+            : "链接已复制，打开 Filee 点首页「从剪贴板导入」。"
     }
 
     @objc private func openButtonTapped() {
@@ -262,13 +314,15 @@ final class ShareViewController: UIViewController {
     private func attemptOpen(auto: Bool) {
         guard let url = pendingDeepLink, !didHandOff else { return }
         extensionContext?.open(url) { [weak self] ok in
-            guard let self else { return }
+            guard let self = self else { return }
             if ok {
                 self.didHandOff = true
                 self.extensionContext?.completeRequest(returningItems: nil, completionHandler: nil)
             } else {
                 DispatchQueue.main.async {
-                    self.detailLabel.text = "直接跳转未成功，请用下方「复制文章链接」"
+                    self.detailLabel.text = self.isFileShare
+                        ? "跳转未成功，请点「复制文件内容」，打开 Filee 后点「从剪贴板导入」。"
+                        : "跳转未成功，请点「复制文章链接」，打开 Filee 后点「从剪贴板导入」。"
                 }
             }
         }

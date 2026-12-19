@@ -97,6 +97,9 @@ final class ExternalFileCoordinator: ObservableObject {
         return true
     }
 
+    /// 分享扩展写入剪贴板的文件 Base64 标记（与 ShareViewController 保持一致）
+    private static let b64Marker = "FILEE_SHARE_B64:"
+
     /// 兜底通道：从共享剪贴板读取带标记的内容（ad-hoc 自签下 App Group 可能失效，
     /// 剪贴板是唯一不依赖签名权限的跨进程通道）。读取后立即清除标记避免重复。
     /// 静默调用（App 启动/回前台）可能被 iOS 16+ 粘贴权限拦截，此时不清除标记，
@@ -104,8 +107,13 @@ final class ExternalFileCoordinator: ObservableObject {
     @discardableResult
     func drainClipboardHandoff() -> Bool {
         guard let text = UIPasteboard.general.string,
-              text.hasPrefix("FILEE_SHARE_URL:") || text.hasPrefix("FILEE_SHARE_FILE:") else {
+              text.hasPrefix("FILEE_SHARE_URL:") || text.hasPrefix("FILEE_SHARE_FILE:")
+                || text.hasPrefix(Self.b64Marker) else {
             return false
+        }
+        // 文件内容 Base64：解码还原成主 App 沙盒内的真实文件
+        if text.hasPrefix(Self.b64Marker) {
+            return restoreBase64File(text) != nil
         }
         let isFile = text.hasPrefix("FILEE_SHARE_FILE:")
         let marker = isFile ? "FILEE_SHARE_FILE:" : "FILEE_SHARE_URL:"
@@ -124,11 +132,15 @@ final class ExternalFileCoordinator: ObservableObject {
     }
 
     /// 用户点击「从剪贴板导入」时调用（交互上下文，读取被系统允许）。
-    /// 兼容三种内容：带 FILEE_SHARE_URL: / FILEE_SHARE_FILE: 标记，或纯 http/https 链接。
+    /// 兼容四种内容：文件 Base64、带 FILEE_SHARE_URL:/FILEE_SHARE_FILE: 标记、纯 http/https 链接。
     /// 返回导入的 URL 数量，供 UI 判断给出成功/失败反馈。
     @discardableResult
     func importFromClipboard() -> Int {
         guard let text = UIPasteboard.general.string, !text.isEmpty else { return 0 }
+        // 文件 Base64（自签环境下分享文件的可靠通道）
+        if text.hasPrefix(Self.b64Marker) {
+            return restoreBase64File(text) != nil ? 1 : 0
+        }
         var url: URL?
         if text.hasPrefix("FILEE_SHARE_URL:") {
             url = URL(string: String(text.dropFirst("FILEE_SHARE_URL:".count)))
@@ -142,5 +154,37 @@ final class ExternalFileCoordinator: ObservableObject {
         UIPasteboard.general.string = ""
         enqueue([url])
         return 1
+    }
+
+    /// 把分享扩展写入剪贴板的 Base64 文件还原为主 App 文档目录里的真实文件，并入队。
+    /// 输入形如：FILEE_SHARE_B64:{"name":"x.epub","data":"<base64>"}
+    @discardableResult
+    private func restoreBase64File(_ text: String) -> URL? {
+        let json = String(text.dropFirst(Self.b64Marker.count))
+        guard let jsonData = json.data(using: .utf8),
+              let obj = (try? JSONSerialization.jsonObject(with: jsonData)) as? [String: String],
+              let name = obj["name"], let b64 = obj["data"],
+              let fileData = Data(base64Encoded: b64) else {
+            // 解码失败时保留剪贴板内容，交给「从剪贴板导入」按钮（交互上下文）重试
+            return nil
+        }
+        let fm = FileManager.default
+        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let inbox = docs.appendingPathComponent(".FileeInbox", isDirectory: true)
+        try? fm.createDirectory(at: inbox, withIntermediateDirectories: true)
+
+        var dest = inbox.appendingPathComponent(name)
+        if fm.fileExists(atPath: dest.path) {
+            let base = (name as NSString).deletingPathExtension
+            let ext = (name as NSString).pathExtension
+            let ts = Int(Date().timeIntervalSince1970)
+            dest = inbox.appendingPathComponent(ext.isEmpty ? "\(base)-\(ts)" : "\(base)-\(ts).\(ext)")
+        }
+        guard (try? fileData.write(to: dest)) != nil else {
+            return nil
+        }
+        UIPasteboard.general.string = ""
+        enqueue([dest])
+        return dest
     }
 }

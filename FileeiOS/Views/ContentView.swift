@@ -132,7 +132,7 @@ struct ContentView: View {
             drainExternalFiles()
         } else {
             // 剪贴板为空或内容无法识别，给出明确反馈
-            externalFiles.updateNotice(.failed("剪贴板中没有可导入的链接，请先复制文章链接或在分享面板选 Filee"))
+            externalFiles.updateNotice(.failed("剪贴板中没有可导入的内容：文件请先在分享面板选 Filee 并点「复制文件内容」；文章请复制链接"))
         }
     }
 

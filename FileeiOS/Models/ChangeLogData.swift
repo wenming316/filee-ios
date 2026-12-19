@@ -14,6 +14,12 @@ enum ChangeLogData {
 
     /// 全部版本记录（新 → 旧）
     static let releases: [Release] = [
+        Release(version: "1.6.1", date: "2026-12-19", title: "彻底修复分享文件无法导入", changes: [
+            "修复自签环境下「用 Filee 打开/分享」所有格式文件都只能看到分享面板、无法跳转、手动打开也无文件的根本问题",
+            "根因：分享扩展与主 App 是两个独立沙盒，App Group / URL 回跳 / 剪贴板路径在自签下全部失效，主 App 读不到扩展沙盒里的文件",
+            "解决方案：分享面板点 Filee 后，点「复制文件内容」——扩展把文件内容编码进剪贴板；打开 Filee 点「从剪贴板导入」即可还原真实文件并转换",
+            "网页文章分享流程保持不变；支持 Doc/CEB/EPUB/HTML/PDF 等全部格式文件经分享导入"
+        ]),
         Release(version: "1.6.0", date: "2026-12-19", title: "EPUB 电子书转 PDF", changes: [
             "新增 EPUB 电子书转 PDF：按 OPF/spine 阅读顺序逐章排版，保留标题、图片与章节分页",
             "支持 EPUB 转为 PDF / TXT / MD，封面与插图一并渲染，全程本地离线",
@@ -67,7 +73,7 @@ enum ChangeLogData {
 
     /// 当前 App 版本（来自 Bundle 的 CFBundleShortVersionString）
     static var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.6.0"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.6.1"
     }
 
     /// 当前构建号
