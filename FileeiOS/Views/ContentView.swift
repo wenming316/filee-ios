@@ -124,6 +124,18 @@ struct ContentView: View {
         }
     }
 
+    /// 「从剪贴板导入」按钮：用户点击时读剪贴板（交互上下文，系统允许读取）。
+    /// 兼容分享扩展写入的带标记内容，和用户手动复制的纯文章链接。
+    private func handleClipboardImport() {
+        let count = externalFiles.importFromClipboard()
+        if count > 0 {
+            drainExternalFiles()
+        } else {
+            // 剪贴板为空或内容无法识别，给出明确反馈
+            externalFiles.updateNotice(.failed("剪贴板中没有可导入的链接，请先复制文章链接或在分享面板选 Filee"))
+        }
+    }
+
     // MARK: - 顶部说明
 
     private var heroSection: some View {
@@ -270,6 +282,15 @@ struct ContentView: View {
             }
             .buttonStyle(.bordered)
             .disabled(vm.fetchProgress != nil)
+
+            // 自签环境自动回跳不可靠：分享后在 Filee 里点此按钮读取剪贴板导入
+            Button {
+                handleClipboardImport()
+            } label: {
+                Label("从剪贴板导入（分享后点这里）", systemImage: "clipboard")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
 
             // 抓取进度（0...1）
             if let progress = vm.fetchProgress {

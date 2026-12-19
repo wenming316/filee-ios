@@ -3,21 +3,23 @@ import UniformTypeIdentifiers
 
 /// Filee 分享扩展：让 Filee 出现在微信/浏览器等 App 的「用其他应用打开 / 分享」面板。
 ///
-/// 关键修复（1.5.1）：
-/// 旧版在异步回调里自动调用 extensionContext.open(filee://...) 后立即 completeRequest，
-/// 自签环境下这个脱离用户交互的 open 极易静默失败，扩展随即被关闭，
-/// 用户只看到「闪一下回微信」，主 App 从未被唤起，数据虽在剪贴板却无人读取。
-/// 新版策略：
-///   1) 先把数据落地到 App Group + 剪贴板（不依赖任何 entitlement，最可靠）；
-///   2) 显示清晰界面与「打开 Filee」按钮，由用户点击（交互上下文）触发回跳，成功率最高；
-///   3) 自动回跳仅作便利尝试，失败不关闭扩展，保留按钮与「回主屏幕手动打开」兜底说明。
+/// 关键修复（1.5.2）：
+/// 自签（sideload）环境下两条自动通道都不可靠——
+///   - 自定义 URL Scheme（filee://）回跳主 App 常被系统拒绝；
+///   - iOS 16+ 跨 App「静默」读剪贴板会被粘贴权限拦截，返回空内容。
+/// 因此改为以用户显式交互为主的可靠交接：
+///   1) 收到内容后把纯链接/文件写进剪贴板，并把链接直接显示出来；
+///   2) 提供「复制文章链接」按钮（用户点击复制，必成功）；
+///   3) 提供「打开 Filee」按钮尝试回跳（成功则最快，失败也不影响复制兜底）；
+///   4) 引导用户：打开 Filee 后点首页「从剪贴板导入」即可（用户点击时读剪贴板被系统允许）。
 final class ShareViewController: UIViewController {
 
     private static let appGroupID = "group.com.filee.ios.shared"
 
-    /// 待回跳的深链（携带数据，App Group 不可用时仍能还原）
+    /// 分享进来的纯 URL 字符串（用于「复制链接」）
+    private var shareValue: String?
+    /// 待回跳的深链
     private var pendingDeepLink: URL?
-    /// 是否已成功回跳（避免重复 completeRequest）
     private var didHandOff = false
 
     // MARK: - UI
@@ -42,9 +44,9 @@ final class ShareViewController: UIViewController {
         let l = UILabel()
         l.text = "正在识别…"
         l.textAlignment = .center
-        l.numberOfLines = 0
+        l.numberOfLines = 3
         l.textColor = .secondaryLabel
-        l.font = .systemFont(ofSize: 14)
+        l.font = .systemFont(ofSize: 13)
         l.translatesAutoresizingMaskIntoConstraints = false
         return l
     }()
@@ -61,9 +63,21 @@ final class ShareViewController: UIViewController {
         return b
     }()
 
-    private let hintLabel: UILabel = {
+    private let copyButton: UIButton = {
+        let b = UIButton(type: .system)
+        b.setTitle("复制文章链接", for: .normal)
+        b.setTitleColor(.systemBlue, for: .normal)
+        b.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+        b.backgroundColor = .systemBlue.withAlphaComponent(0.10)
+        b.layer.cornerRadius = 12
+        b.isHidden = true
+        b.translatesAutoresizingMaskIntoConstraints = false
+        return b
+    }()
+
+    private let guideLabel: UILabel = {
         let l = UILabel()
-        l.text = "若点击后未跳转，请回主屏幕手动打开 Filee，内容已自动保存，会直接导入。"
+        l.text = "若跳转失败：点上方「复制文章链接」，再打开 Filee，点首页「从剪贴板导入」。"
         l.textAlignment = .center
         l.numberOfLines = 0
         l.textColor = .tertiaryLabel
@@ -91,19 +105,20 @@ final class ShareViewController: UIViewController {
 
     private func setupUI() {
         openButton.addTarget(self, action: #selector(openButtonTapped), for: .touchUpInside)
+        copyButton.addTarget(self, action: #selector(copyButtonTapped), for: .touchUpInside)
         cancelButton.addTarget(self, action: #selector(cancelTapped), for: .touchUpInside)
 
-        let stack = UIStackView(arrangedSubviews: [iconView, titleLabel, detailLabel, openButton, hintLabel])
+        let stack = UIStackView(arrangedSubviews: [iconView, titleLabel, detailLabel, openButton, copyButton, guideLabel])
         stack.axis = .vertical
         stack.alignment = .center
-        stack.spacing = 16
+        stack.spacing = 14
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
         view.addSubview(cancelButton)
 
         NSLayoutConstraint.activate([
-            iconView.widthAnchor.constraint(equalToConstant: 48),
-            iconView.heightAnchor.constraint(equalToConstant: 48),
+            iconView.widthAnchor.constraint(equalToConstant: 44),
+            iconView.heightAnchor.constraint(equalToConstant: 44),
 
             stack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             stack.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -20),
@@ -113,6 +128,13 @@ final class ShareViewController: UIViewController {
             openButton.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: 8),
             openButton.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -8),
             openButton.heightAnchor.constraint(equalToConstant: 46),
+
+            copyButton.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: 8),
+            copyButton.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -8),
+            copyButton.heightAnchor.constraint(equalToConstant: 42),
+
+            guideLabel.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: 8),
+            guideLabel.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -8),
 
             cancelButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             cancelButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
@@ -156,11 +178,9 @@ final class ShareViewController: UIViewController {
             guard let self else { return }
             self.dispatch(urls: collectedURLs, text: collectedText)
         }
-        // 兜底：若某些 App 的 attachment 无法正常 load，1.2s 后仍给出可操作界面
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-            guard let self, self.pendingDeepLink == nil else { return }
+            guard let self, self.shareValue == nil else { return }
             self.detailLabel.text = "未识别到链接或文件，可取消后重试"
-            self.cancelButton.isHidden = false
         }
     }
 
@@ -180,19 +200,21 @@ final class ShareViewController: UIViewController {
         detailLabel.text = "未识别到可转换的链接或文件"
     }
 
-    /// 数据先落地（App Group + 剪贴板），再准备回跳深链，最后展示可操作界面。
+    /// 数据先落地（App Group + 剪贴板），再展示可操作界面。
     private func handOff(webURL: URL) {
+        shareValue = webURL.absoluteString
         let host = webURL.host ?? "链接"
         detailLabel.text = "已识别网页文章：" + host
         Self.writeToAppGroup(["kind": "url", "value": webURL.absoluteString])
         UIPasteboard.general.string = "FILEE_SHARE_URL:" + webURL.absoluteString
         var c = URLComponents(string: "filee://open")
         c?.queryItems = [URLQueryItem(name: "url", value: webURL.absoluteString)]
-        prepareHandOff(deepLink: c?.url, label: "网页文章")
+        prepareUI(deepLink: c?.url)
     }
 
     private func handOff(fileURL: URL) {
-        detailLabel.text = "已识别文件：\(fileURL.lastPathComponent)"
+        shareValue = fileURL.absoluteString
+        detailLabel.text = "已识别文件：" + fileURL.lastPathComponent
         var payload: [String: String] = ["kind": "file", "value": fileURL.absoluteString]
         if let container = Self.appGroupContainerURL {
             let inbox = container.appendingPathComponent("Inbox", isDirectory: true)
@@ -209,23 +231,30 @@ final class ShareViewController: UIViewController {
         UIPasteboard.general.string = "FILEE_SHARE_FILE:" + (payload["value"] ?? fileURL.absoluteString)
         var c = URLComponents(string: "filee://open")
         c?.queryItems = [URLQueryItem(name: "file", value: payload["value"] ?? fileURL.absoluteString)]
-        prepareHandOff(deepLink: c?.url, label: "文件")
+        prepareUI(deepLink: c?.url)
     }
 
-    private func prepareHandOff(deepLink: URL?, label: String) {
+    private func prepareUI(deepLink: URL?) {
         pendingDeepLink = deepLink
-        detailLabel.text = (detailLabel.text ?? "") + "（\(label)）"
         openButton.isHidden = false
-        hintLabel.isHidden = false
+        copyButton.isHidden = false
+        guideLabel.isHidden = false
         cancelButton.isHidden = true
 
-        // 便利尝试：延迟一点做一次自动回跳（UI 已稳定）。失败不影响按钮继续可用。
+        // 便利尝试：延迟做一次自动回跳（成功则最快）；失败不影响复制兜底。
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             self?.attemptOpen(auto: true)
         }
     }
 
-    // MARK: - 回跳主 App
+    // MARK: - 按钮动作
+    @objc private func copyButtonTapped() {
+        guard let value = shareValue else { return }
+        // 用户点击触发的复制一定成功；复制纯 URL，便于粘贴到 Filee 首页输入框。
+        UIPasteboard.general.string = value
+        detailLabel.text = "链接已复制，请打开 Filee 点「从剪贴板导入」"
+    }
+
     @objc private func openButtonTapped() {
         attemptOpen(auto: false)
     }
@@ -239,17 +268,8 @@ final class ShareViewController: UIViewController {
                 self.extensionContext?.completeRequest(returningItems: nil, completionHandler: nil)
             } else {
                 DispatchQueue.main.async {
-                    self.detailLabel.text = "自动跳转未成功，请再点一次「打开 Filee」"
-                    self.hintLabel.text = "若仍无法跳转，请回主屏幕手动打开 Filee，内容已保存并会自动导入。"
+                    self.detailLabel.text = "直接跳转未成功，请用下方「复制文章链接」"
                 }
-            }
-        }
-
-        // completion 在自签环境可能不回调：手动点击后 2s 仍未完成则给出兜底提示，但不关闭扩展
-        if !auto {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
-                guard let self, !self.didHandOff else { return }
-                self.hintLabel.text = "如仍未跳转，请回主屏幕手动打开 Filee，内容会自动导入。"
             }
         }
     }

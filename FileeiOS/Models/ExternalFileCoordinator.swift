@@ -99,6 +99,8 @@ final class ExternalFileCoordinator: ObservableObject {
 
     /// 兜底通道：从共享剪贴板读取带标记的内容（ad-hoc 自签下 App Group 可能失效，
     /// 剪贴板是唯一不依赖签名权限的跨进程通道）。读取后立即清除标记避免重复。
+    /// 静默调用（App 启动/回前台）可能被 iOS 16+ 粘贴权限拦截，此时不清除标记，
+    /// 留给「从剪贴板导入」按钮（用户交互上下文）再读。
     @discardableResult
     func drainClipboardHandoff() -> Bool {
         guard let text = UIPasteboard.general.string,
@@ -108,7 +110,6 @@ final class ExternalFileCoordinator: ObservableObject {
         let isFile = text.hasPrefix("FILEE_SHARE_FILE:")
         let marker = isFile ? "FILEE_SHARE_FILE:" : "FILEE_SHARE_URL:"
         let value = String(text.dropFirst(marker.count))
-        // 清除标记（保留用户剪贴板的其他用途：这里直接清空，避免下次重复读取）
         UIPasteboard.general.string = ""
 
         let url: URL?
@@ -120,5 +121,26 @@ final class ExternalFileCoordinator: ObservableObject {
         guard let url else { return false }
         enqueue([url])
         return true
+    }
+
+    /// 用户点击「从剪贴板导入」时调用（交互上下文，读取被系统允许）。
+    /// 兼容三种内容：带 FILEE_SHARE_URL: / FILEE_SHARE_FILE: 标记，或纯 http/https 链接。
+    /// 返回导入的 URL 数量，供 UI 判断给出成功/失败反馈。
+    @discardableResult
+    func importFromClipboard() -> Int {
+        guard let text = UIPasteboard.general.string, !text.isEmpty else { return 0 }
+        var url: URL?
+        if text.hasPrefix("FILEE_SHARE_URL:") {
+            url = URL(string: String(text.dropFirst("FILEE_SHARE_URL:".count)))
+        } else if text.hasPrefix("FILEE_SHARE_FILE:") {
+            let value = String(text.dropFirst("FILEE_SHARE_FILE:".count))
+            url = value.hasPrefix("file://") ? URL(string: value) : URL(fileURLWithPath: value)
+        } else if text.hasPrefix("http://") || text.hasPrefix("https://") {
+            url = URL(string: text)
+        }
+        guard let url else { return 0 }
+        UIPasteboard.general.string = ""
+        enqueue([url])
+        return 1
     }
 }

@@ -14,6 +14,12 @@ enum ChangeLogData {
 
     /// 全部版本记录（新 → 旧）
     static let releases: [Release] = [
+        Release(version: "1.5.2", date: "2026-12-19", title: "分享导入改版（自签可靠）", changes: [
+            "自签环境自动回跳不生效：分享面板新增「复制文章链接」按钮，复制链接必成功",
+            "首页新增「从剪贴板导入」按钮，手动打开 Filee 后点它即可导入分享的文章/文件",
+            "修复 iOS 16 静默读取剪贴板被拦截导致「手动打开也不导入」的问题",
+            "兼容直接复制的纯文章链接，不再依赖 URL Scheme 回跳"
+        ]),
         Release(version: "1.5.1", date: "2026-12-19", title: "修复分享回跳", changes: [
             "修复微信分享选 Filee 后「闪一下回微信、不进 App」：扩展改为显示明确的「打开 Filee」按钮，由点击触发回跳",
             "自动回跳失败时不再直接关闭扩展，保留按钮并提示可回主屏幕手动打开",
@@ -56,7 +62,7 @@ enum ChangeLogData {
 
     /// 当前 App 版本（来自 Bundle 的 CFBundleShortVersionString）
     static var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.5.1"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.5.2"
     }
 
     /// 当前构建号
