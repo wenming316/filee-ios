@@ -16,8 +16,8 @@ settings:
   base:
     SWIFT_VERSION: "5.9"
     CODE_SIGN_STYLE: Manual
-    CURRENT_PROJECT_VERSION: 7
-    MARKETING_VERSION: 1.5.2
+    CURRENT_PROJECT_VERSION: 8
+    MARKETING_VERSION: 1.6.0
     TARGETED_DEVICE_FAMILY: "1,2"
     SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
@@ -137,6 +137,7 @@ targets:
               - com.microsoft.word.doc
               - com.founder.ceb
               - com.founder.cebx
+              - org.idpf.epub-container
               - net.daringfireball.markdown
             CFBundleTypeExtensions:
               - heic
@@ -163,6 +164,7 @@ targets:
               - doc
               - ceb
               - cebx
+              - epub
               - txt
               - md
               - csv

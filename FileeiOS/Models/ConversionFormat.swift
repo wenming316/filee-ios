@@ -62,7 +62,7 @@ enum Formats {
 
     /// Office / 纯文本输入（OOXML + 老式 DOC + 方正 CEB + 纯文本，可离线解析）
     static let documentInputs: Set<String> = [
-        "docx", "xlsx", "pptx", "doc", "ceb", "cebx",
+        "docx", "xlsx", "pptx", "doc", "ceb", "cebx", "epub",
         "txt", "md", "csv", "rtf", "html", "htm"
     ]
 
@@ -152,8 +152,8 @@ enum Formats {
     /// 关键：模仿 Filee —— 只返回"适合当前文件"的目标格式
     static func targets(for url: URL) -> [ConversionFormat] {
         let ext = url.pathExtension.lowercased()
-        // 老式 DOC / 方正 CEB：只能提取文字再排版，目标限定为 PDF / TXT / MD
-        if ext == "doc" || ext == "ceb" || ext == "cebx" {
+        // 老式 DOC / 方正 CEB / EPUB：按阅读顺序提取正文再排版，目标限定为 PDF / TXT / MD
+        if ext == "doc" || ext == "ceb" || ext == "cebx" || ext == "epub" {
             return [
                 .init(id: "pdf", ext: "pdf", kind: .pdf, label: "PDF", detail: "排版渲染为 PDF"),
                 .init(id: "txt", ext: "txt", kind: .document, label: "TXT", detail: "提取文字", utType: .plainText),
@@ -184,7 +184,9 @@ enum Formats {
             UTType("com.founder.ceb"),                                 // 方正 CEB（已在 Info.plist 声明 UTI）
             UTType("com.founder.cebx"),                                // 方正 CEBX
             UTType("net.daringfireball.markdown"),                     // Markdown
-            UTType("public.html")
+            UTType("public.html"),
+            UTType("org.idpf.epub-container"),                          // EPUB 电子书
+            UTType(filenameExtension: "epub")
         ]
         return candidates.compactMap { $0 }
     }()

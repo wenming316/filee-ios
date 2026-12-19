@@ -14,6 +14,11 @@ enum ChangeLogData {
 
     /// 全部版本记录（新 → 旧）
     static let releases: [Release] = [
+        Release(version: "1.6.0", date: "2026-12-19", title: "EPUB 电子书转 PDF", changes: [
+            "新增 EPUB 电子书转 PDF：按 OPF/spine 阅读顺序逐章排版，保留标题、图片与章节分页",
+            "支持 EPUB 转为 PDF / TXT / MD，封面与插图一并渲染，全程本地离线",
+            "移植自 GitHub 高星 EPUB 工具（readium / e2m）的解析思路，复用现有高保真排版引擎"
+        ]),
         Release(version: "1.5.2", date: "2026-12-19", title: "分享导入改版（自签可靠）", changes: [
             "自签环境自动回跳不生效：分享面板新增「复制文章链接」按钮，复制链接必成功",
             "首页新增「从剪贴板导入」按钮，手动打开 Filee 后点它即可导入分享的文章/文件",
@@ -62,7 +67,7 @@ enum ChangeLogData {
 
     /// 当前 App 版本（来自 Bundle 的 CFBundleShortVersionString）
     static var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.5.2"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.6.0"
     }
 
     /// 当前构建号

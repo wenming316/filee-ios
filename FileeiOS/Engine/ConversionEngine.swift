@@ -94,6 +94,10 @@ enum ConversionEngine {
                 // 老式 Word 二进制：OLE2 解析提取正文 -> 渲染目标格式
                 return try await DOCConverter.convert(source: job.sourceURL, target: job.target, settings: settings)
             }
+            if ext == "epub" {
+                // EPUB 电子书：解包 OPF/spine，按阅读顺序逐章渲染为 PDF / TXT / MD
+                return try await EPUBConverter.convert(source: job.sourceURL, target: job.target, settings: settings)
+            }
             // Office 文档 / 纯文本 <-> PDF / DOCX / XLSX / PPTX / TXT / CSV / MD
             return try await DocumentConverter.convert(source: job.sourceURL, target: job.target, settings: settings)
         }
