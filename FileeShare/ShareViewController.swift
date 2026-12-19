@@ -111,7 +111,9 @@ final class ShareViewController: UIViewController {
     /// 两条路主 App 都能处理，且 VM 侧按 URL 去重/按状态覆盖，不会重复。
     private func handOff(webURL: URL) {
         Self.writeToAppGroup(["kind": "url", "value": webURL.absoluteString])
-        // 兜底深链：URL 编码进 query
+        // 兜底2：共享剪贴板（ad-hoc 自签下最可靠，不依赖任何 entitlement）
+        UIPasteboard.general.string = "FILEE_SHARE_URL:" + webURL.absoluteString
+        // 兜底3：URL 编码进深链 query
         var c = URLComponents(string: "filee://open")
         c?.queryItems = [URLQueryItem(name: "url", value: webURL.absoluteString)]
         openMainApp(deepLink: c?.url)
@@ -132,7 +134,9 @@ final class ShareViewController: UIViewController {
             if ok { payload["value"] = dest.path }
         }
         Self.writeToAppGroup(payload)
-        // 兜底深链：文件路径编码进 query（跨进程 file:// 权限可能失效，但聊胜于无）
+        // 兜底2：共享剪贴板写文件路径
+        UIPasteboard.general.string = "FILEE_SHARE_FILE:" + (payload["value"] ?? fileURL.absoluteString)
+        // 兜底3：文件路径编码进深链 query
         var c = URLComponents(string: "filee://open")
         c?.queryItems = [URLQueryItem(name: "file", value: payload["value"] ?? fileURL.absoluteString)]
         openMainApp(deepLink: c?.url)

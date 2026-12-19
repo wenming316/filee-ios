@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 /// 外部 App 通过「打开方式 / 分享」传入的文件 URL 中转站。
@@ -90,6 +91,31 @@ final class ExternalFileCoordinator: ObservableObject {
             } else {
                 url = URL(fileURLWithPath: value)
             }
+        }
+        guard let url else { return false }
+        enqueue([url])
+        return true
+    }
+
+    /// 兜底通道：从共享剪贴板读取带标记的内容（ad-hoc 自签下 App Group 可能失效，
+    /// 剪贴板是唯一不依赖签名权限的跨进程通道）。读取后立即清除标记避免重复。
+    @discardableResult
+    func drainClipboardHandoff() -> Bool {
+        guard let text = UIPasteboard.general.string,
+              text.hasPrefix("FILEE_SHARE_URL:") || text.hasPrefix("FILEE_SHARE_FILE:") else {
+            return false
+        }
+        let isFile = text.hasPrefix("FILEE_SHARE_FILE:")
+        let marker = isFile ? "FILEE_SHARE_FILE:" : "FILEE_SHARE_URL:"
+        let value = String(text.dropFirst(marker.count))
+        // 清除标记（保留用户剪贴板的其他用途：这里直接清空，避免下次重复读取）
+        UIPasteboard.general.string = ""
+
+        let url: URL?
+        if isFile {
+            url = value.hasPrefix("file://") ? URL(string: value) : URL(fileURLWithPath: value)
+        } else {
+            url = URL(string: value)
         }
         guard let url else { return false }
         enqueue([url])
