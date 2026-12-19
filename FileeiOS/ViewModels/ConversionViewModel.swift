@@ -79,14 +79,24 @@ final class ConversionViewModel: ObservableObject {
             let scheme = (url.scheme ?? "").lowercased()
             if scheme == "http" || scheme == "https" {
                 await importWeChatArticle(url.absoluteString)
-            } else if scheme == "filee", let link = Self.extractDeepLink(from: url) {
-                // filee://https://mp.weixin.qq.com/s/xxx  或  filee://open?url=<encoded>
-                await importWeChatArticle(link)
+            } else if scheme == "filee" {
+                // 分享扩展回跳：filee://open?url=<网页链接> 或 filee://open?file=<文件>
+                if let sharedFile = Self.deepLinkFile(from: url), let fu = URL(string: sharedFile) {
+                    fileURLs.append(fu)
+                } else if let link = Self.extractDeepLink(from: url) {
+                    await importWeChatArticle(link)
+                }
             } else {
                 fileURLs.append(url)
             }
         }
         if !fileURLs.isEmpty { importExternalFiles(fileURLs) }
+    }
+
+    /// 从 filee://open?file=<encoded> 中还原共享文件 URL
+    private static func deepLinkFile(from url: URL) -> String? {
+        URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+            .first(where: { $0.name == "file" })?.value
     }
 
     /// 从 filee:// 深链中还原真实网页链接

@@ -38,6 +38,9 @@ targets:
       - path: FileeiOS
     dependencies:
       - package: ZIPFoundation
+      # 分享扩展：让 Filee 出现在微信等 App 的「用其他应用打开 / 分享」面板
+      - target: FileeShare
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.filee.ios
@@ -162,3 +165,33 @@ targets:
               - html
               - htm
               - rtf
+  # ─────────────────────────────────────────────────────────────
+  # 分享扩展：出现在微信/浏览器「用其他应用打开 / 分享」面板。
+  # 接收 URL/文本/文件后回跳 filee://open 深链给主 App 处理。
+  FileeShare:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: FileeShare
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.filee.ios.FileeShare
+        PRODUCT_NAME: FileeShare
+        SWIFT_VERSION: "5.9"
+        SKIP_INSTALL: NO
+    info:
+      path: FileeShare/Info.plist
+      properties:
+        CFBundleDisplayName: "用 Filee 打开"
+        CFBundleName: FileeShare
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).ShareViewController"
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebPageWithMaxCount: 1
+              NSExtensionActivationSupportsFileWithMaxCount: 1
+              NSExtensionActivationSupportsImageWithMaxCount: 0

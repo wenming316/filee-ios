@@ -82,7 +82,16 @@ jobs:
             exit 1
           fi
           echo "APP=$APP"
+          # 先单独签内嵌的分享扩展（如存在），再签主 App。
+          # 扩展必须在 Info.plist/embedded 中，否则分享面板不会出现 Filee。
+          find "$APP/PlugIns" -name "*.appex" -maxdepth 1 2>/dev/null | while read APPEX; do
+            echo "Signing extension: $APPEX"
+            codesign --force --sign - "$APPEX"
+          done
           codesign --force --deep --sign - "$APP"
+          echo "=== 校验内嵌扩展 ==="
+          ls -la "$APP/PlugIns" 2>/dev/null || echo "警告：无 PlugIns 目录"
+          codesign --verify --deep --strict "$APP" 2>&1 || true
 
       - name: Package IPA
         run: |

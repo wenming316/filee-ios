@@ -33,6 +33,13 @@ enum HTMLRichParser {
     /// 富文本解析（供转 PDF）
     static func parse(data: Data, baseURL: URL? = nil) -> RichDocument {
         let html = decodeToString(data)
+
+        // 【数据驱动页面】正文由 JS 渲染（<main id=content></main> 为空、内容在 script 的 JSON）。
+        // 先尝试 JS 数据解析：若脚本里存在含中文的大型数据数组，优先用它——静态 DOM 只会拿到导航壳。
+        if let jsDoc = JSDataHTMLParser.parse(html: html), !jsDoc.isEmpty {
+            return jsDoc
+        }
+
         // 复用微信文章转换里验证过的清洗能力：中和隐藏样式/nowrap/绝对定位等，
         // 解决 HTML 转 PDF 的文字超界与显示不全。
         let sanitized = HTMLSanitizer.sanitize(html)
