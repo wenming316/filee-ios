@@ -9,6 +9,7 @@ struct ContentView: View {
     @State private var showFileImporter = false
     @State private var showPhotoPicker = false
     @State private var showSettings = false
+    @State private var showChangeLog = false
     @State private var showWeChatInput = false
     @State private var weChatLink = ""
 
@@ -20,6 +21,7 @@ struct ContentView: View {
                 ScrollView {
                     VStack(spacing: 20) {
                         heroSection
+                        shareNoticeBanner
                         importButtons
                         if !vm.jobs.isEmpty {
                             formatDonutSection
@@ -27,6 +29,7 @@ struct ContentView: View {
                         } else {
                             emptyState
                         }
+                        versionFooter
                         Spacer(minLength: 120)
                     }
                     .padding()
@@ -50,6 +53,9 @@ struct ContentView: View {
             .tint(accent)
             .sheet(isPresented: $showSettings) {
                 SettingsView().environmentObject(settingsStore)
+            }
+            .sheet(isPresented: $showChangeLog) {
+                ChangeLogView().environmentObject(settingsStore)
             }
             // 微信公众号文章转 PDF：粘贴文章链接 -> 抓取清洗 -> 加入队列
             .alert("微信公众号文章转 PDF", isPresented: $showWeChatInput) {
@@ -119,6 +125,104 @@ struct ContentView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 8)
+    }
+
+    // MARK: - 外部分享状态横幅
+    // 分享给 Filee 后，明确告诉用户「收到了什么 / 正在处理 / 结果如何」，
+    // 并给出「立即转换 / 重试 / 关闭」入口，避免用户只看到空队列不知所措。
+    @ViewBuilder
+    private var shareNoticeBanner: some View {
+        if let notice = externalFiles.shareNotice {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
+                    phaseIcon(notice.phase)
+                        .font(.system(size: 22))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(phaseTitle(notice.phase))
+                            .font(.subheadline.weight(.semibold))
+                        Text(phaseDetail(notice.phase, source: notice.source))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        externalFiles.dismissNotice()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                switch notice.phase {
+                case .fetching:
+                    ProgressView()
+                        .progressViewStyle(.linear)
+                case .received:
+                    ProgressView()
+                        .progressViewStyle(.linear)
+                case .imported:
+                    Button {
+                        externalFiles.dismissNotice()
+                        Task { await vm.convertAll() }
+                    } label: {
+                        Label("立即转换", systemImage: "bolt.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(vm.isConverting)
+                case .failed:
+                    Button {
+                        Task { await vm.retryLastExternal() }
+                    } label: {
+                        Label("重试", systemImage: "arrow.triangle.2.circlepath")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+            .padding(14)
+            .background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(accent.opacity(0.25), lineWidth: 1)
+            )
+        }
+    }
+
+    private func phaseIcon(_ phase: ExternalFileCoordinator.NoticePhase) -> some View {
+        Group {
+            switch phase {
+            case .received:
+                Image(systemName: "arrow.down.circle").foregroundStyle(accent)
+            case .fetching:
+                Image(systemName: "arrow.down.circle.dotted").foregroundStyle(accent)
+            case .imported:
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            case .failed:
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
+        }
+    }
+
+    private func phaseTitle(_ phase: ExternalFileCoordinator.NoticePhase) -> String {
+        switch phase {
+        case .received: return "已收到分享内容"
+        case .fetching: return "正在抓取内容…"
+        case .imported: return "已加入转换队列"
+        case .failed:   return "处理失败"
+        }
+    }
+
+    private func phaseDetail(_ phase: ExternalFileCoordinator.NoticePhase, source: String) -> String {
+        switch phase {
+        case .received: return "来自「\(source)」，正在准备…"
+        case .fetching: return "正在下载正文与图片，请稍候，完成后可直接转换。"
+        case .imported(let title, let count):
+            return "「\(title)」已就位（队列共 \(count) 项），点下方按钮开始转换。"
+        case .failed(let msg):
+            return "\(msg)。可点重试，或用下方「微信文章转 PDF」手动粘贴链接。"
+        }
     }
 
     // MARK: - 导入按钮
@@ -228,6 +332,23 @@ struct ContentView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 50)
+    }
+
+    // MARK: - 版本号入口（点击进入更新日志）
+    private var versionFooter: some View {
+        Button {
+            showChangeLog = true
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "info.circle")
+                Text("版本 v\(ChangeLogData.currentVersion)")
+                Text("· 查看更新日志").foregroundStyle(.secondary)
+            }
+            .font(.caption2)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .padding(.top, 4)
     }
 
     // MARK: - 底部转换按钮

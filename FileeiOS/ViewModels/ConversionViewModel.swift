@@ -12,6 +12,10 @@ final class ConversionViewModel: ObservableObject {
     /// 微信文章抓取进度（nil 表示未在抓取），0...1
     @Published var fetchProgress: Double? = nil
 
+    /// 外部分享/打开最近一次传入的 URL（用于重试）
+    private var lastExternalURLs: [URL] = []
+    private var externalFiles = ExternalFileCoordinator.shared
+
     private let settingsStore: SettingsStore
     private var settings: AppSettings { settingsStore.settings }
 
@@ -56,6 +60,7 @@ final class ConversionViewModel: ObservableObject {
             return
         }
         fetchProgress = 0
+        externalFiles.updateNotice(.fetching)
         do {
             let htmlURL = try await WeChatArticleConverter.convert(urlString: link) { [weak self] progress in
                 Task { @MainActor in self?.fetchProgress = progress }
@@ -63,17 +68,31 @@ final class ConversionViewModel: ObservableObject {
             fetchProgress = nil
             // 作为“文档”加入队列；Formats 已识别 .html，默认目标即 PDF
             addSources([htmlURL])
+            let title = htmlURL.deletingPathExtension().lastPathComponent
+            externalFiles.updateNotice(.imported(title: title, count: jobs.count))
             toast = "已抓取文章并加入队列，可直接转 PDF"
         } catch {
             fetchProgress = nil
+            externalFiles.updateNotice(.failed(error.localizedDescription))
             toast = error.localizedDescription
         }
+    }
+
+    /// 重试最近一次外部分享（保留原始 URL）
+    func retryLastExternal() async {
+        guard !lastExternalURLs.isEmpty else {
+            toast = "没有可重试的分享内容"
+            return
+        }
+        await importExternalURLs(lastExternalURLs)
     }
 
     /// 统一入口：处理从微信 / 其他 App「打开方式 / 分享」传入的 URL。
     /// - http/https 链接：视为网页（公众号文章），走抓取清洗流程；
     /// - 其余（file://、Inbox 文件）：走文件复制导入。
     func importExternalURLs(_ urls: [URL]) async {
+        // 保存原始 URL 供重试
+        if !urls.isEmpty { lastExternalURLs = urls }
         var fileURLs: [URL] = []
         for url in urls {
             let scheme = (url.scheme ?? "").lowercased()
@@ -85,12 +104,16 @@ final class ConversionViewModel: ObservableObject {
                     fileURLs.append(fu)
                 } else if let link = Self.extractDeepLink(from: url) {
                     await importWeChatArticle(link)
+                } else {
+                    externalFiles.updateNotice(.failed("未能识别分享内容，请重新分享"))
                 }
             } else {
                 fileURLs.append(url)
             }
         }
-        if !fileURLs.isEmpty { importExternalFiles(fileURLs) }
+        if !fileURLs.isEmpty {
+            importExternalFiles(fileURLs)
+        }
     }
 
     /// 从 filee://open?file=<encoded> 中还原共享文件 URL
@@ -151,9 +174,12 @@ final class ConversionViewModel: ObservableObject {
         }
         if copied.isEmpty {
             toast = "未能读取外部传入的文件，请改用「从文件App导入」"
+            externalFiles.updateNotice(.failed("未能读取外部文件，请改用「从文件App导入」"))
             return
         }
         addSources(copied)
+        let name = copied.first?.deletingPathExtension().lastPathComponent ?? "外部文件"
+        externalFiles.updateNotice(.imported(title: copied.count == 1 ? name : "\(copied.count) 个文件", count: jobs.count))
         toast = "已导入 \(copied.count) 个文件，请选择目标格式"
     }
 

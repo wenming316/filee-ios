@@ -1,0 +1,61 @@
+import Foundation
+
+/// Filee 版本更新日志数据（内置于 App，离线可查）。
+/// 每个 Release 记录一个功能阶段的主要新增与变化，按版本倒序展示。
+enum ChangeLogData {
+
+    struct Release: Identifiable {
+        let version: String
+        let date: String
+        let title: String
+        let changes: [String]
+        var id: String { version }
+    }
+
+    /// 全部版本记录（新 → 旧）
+    static let releases: [Release] = [
+        Release(version: "1.5.0", date: "2026-12-19", title: "分享体验与版本日志", changes: [
+            "分享给 Filee 后，首页新增明显的处理状态提示，明确显示「已收到 / 正在抓取 / 已入队 / 失败」",
+            "分享结果提供「立即转换」「重试」「关闭」入口，不再只看到空队列",
+            "新增冷启动 URL 兜底，分享扩展回跳更可靠",
+            "加入版本号显示与更新日志，点击版本号即可查看各版本功能演进"
+        ]),
+        Release(version: "1.4.0", date: "2026-12-19", title: "分享扩展与数据驱动网页", changes: [
+            "新增 Share Extension，微信 / 浏览器等 App「用其他应用打开 / 分享」可直接选 Filee",
+            "支持 JS 数据驱动型 HTML：正文藏在脚本数据里的网页也能完整转出",
+            "修复 HTML 转 PDF 文字超界与显示不全（跨片段累积宽度 + 自动缩放兜底）",
+            "微信公众号文章分享链接可通过深链回跳自动抓取"
+        ]),
+        Release(version: "1.3.0", date: "2026-12-18", title: "网页与富文本保真", changes: [
+            "新增微信公众号文章转 PDF：自动抓取正文与图片、图片内联、离线可读",
+            "新增 HTML 转 PDF，复用富文本解析器还原标题 / 字号 / 颜色 / 表格 / 图片",
+            "HTML 转 PDF 清洗隐藏样式、解除越界样式，修复显示不全",
+            "多张图片可合并为单个 PDF"
+        ]),
+        Release(version: "1.2.0", date: "2026-12-17", title: "文档保真与外部打开", changes: [
+            "Office / HTML / TXT 转 PDF 提升版面保真：字号、粗斜体、颜色、对齐、缩进、表格框线、图片与页边距",
+            "支持其他 App 通过「打开方式」把文件交给 Filee 并直接转换",
+            "补充 CEB / CEBX / Markdown 等格式的打开方式注册"
+        ]),
+        Release(version: "1.1.0", date: "2026-12-16", title: "专业格式与解析引擎", changes: [
+            "新增 DOC（Word 97-2003）与北大方正 CEB / CEBX 版式文档转 PDF",
+            "内置 CEB 离线解析引擎，修复多份真实样本的解密与空白页问题",
+            "修复真机导入文件「打开」按钮置灰，改用原生文档选择器"
+        ]),
+        Release(version: "1.0.0", date: "2026-12-15", title: "首个可用版本", changes: [
+            "基于 Filee 的本地离线文件互转：图片、PDF、视频、音频与常见 Office 文档",
+            "支持从「文件」App 与相册导入，按文件类型智能筛选可用目标格式",
+            "加入 App 图标；全程本地处理，文件不上传任何服务器"
+        ])
+    ]
+
+    /// 当前 App 版本（来自 Bundle 的 CFBundleShortVersionString）
+    static var currentVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.5.0"
+    }
+
+    /// 当前构建号
+    static var currentBuild: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
+    }
+}

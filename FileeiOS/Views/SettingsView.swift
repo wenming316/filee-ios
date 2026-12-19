@@ -69,6 +69,20 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    NavigationLink {
+                        ChangeLogView().environmentObject(store)
+                    } label: {
+                        HStack {
+                            Label("版本与更新日志", systemImage: "info.circle")
+                            Spacer()
+                            Text("v\(ChangeLogData.currentVersion) (\(ChangeLogData.currentBuild))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                Section {
                     Text("Filee for iOS · 本地离线转换，文件不会上传。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
