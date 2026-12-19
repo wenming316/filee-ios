@@ -117,14 +117,19 @@ enum DocumentPDFRenderer {
                                   ctx: UIGraphicsPDFRendererContext, baseFont: CGFloat) -> CGFloat {
         guard !table.rows.isEmpty else { return startY }
         let colCount = table.rows.map { $0.count }.max() ?? 1
-        let colW: CGFloat
+        // 逐列宽度：修复旧代码"所有列都用 widths[0] 比例"的 bug（会导致列宽错乱、总宽超出页宽而截断文字）。
+        // 每列按其权重分配 maxWidth，并保证总和恰好为 maxWidth（不超界）。
+        var colWidths: [CGFloat] = Array(repeating: maxWidth / CGFloat(max(1, colCount)), count: colCount)
         let widths = table.columnWidths
         if widths.count == colCount, widths.allSatisfy({ $0 > 0 }) {
             let total = widths.reduce(0, +)
-            colW = maxWidth * CGFloat(widths[0] / total)
-        } else {
-            colW = maxWidth / CGFloat(max(1, colCount))
+            colWidths = widths.map { maxWidth * CGFloat($0 / total) }
         }
+        // 列起始 x（前缀和），共 colCount+1 条竖线
+        var colX: [CGFloat] = [left]
+        for w in colWidths { colX.append(colX.last! + w) }
+        // 兜底：末列右边界不应超过 left+maxWidth（浮点误差）
+        if colX.count > colCount { colX[colCount] = left + maxWidth }
 
         var y = startY
         let font = UIFont.systemFont(ofSize: baseFont - 1)
@@ -133,9 +138,10 @@ enum DocumentPDFRenderer {
         let lineH = font.lineHeight + 3
 
         for row in table.rows {
-            let textHeights = row.map { cell -> CGFloat in
-                let t = cell.paragraphs.map { $0.text }.joined(separator: " ")
-                return CGFloat(max(1, wrapRichText(t, font: font, maxWidth: colW - pad * 2).count)) * lineH
+            let textHeights = row.indices.map { c -> CGFloat in
+                let t = c < row.count ? row[c].paragraphs.map { $0.text }.joined(separator: " ") : ""
+                let w = max(8, colWidths[c] - pad * 2)
+                return CGFloat(max(1, wrapRichText(t, font: font, maxWidth: w).count)) * lineH
             }
             let rowH = (textHeights.max() ?? lineH) + pad * 2
             if y + rowH > bottom {
@@ -148,21 +154,22 @@ enum DocumentPDFRenderer {
                 let path = UIBezierPath()
                 path.lineWidth = 0.6
                 for c in 0...colCount {
-                    let x = left + colW * CGFloat(c)
+                    let x = colX[c]
                     path.move(to: CGPoint(x: x, y: y))
                     path.addLine(to: CGPoint(x: x, y: y + rowH))
                 }
                 path.move(to: CGPoint(x: left, y: y))
-                path.addLine(to: CGPoint(x: left + colW * CGFloat(colCount), y: y))
+                path.addLine(to: CGPoint(x: left + maxWidth, y: y))
                 path.move(to: CGPoint(x: left, y: y + rowH))
-                path.addLine(to: CGPoint(x: left + colW * CGFloat(colCount), y: y + rowH))
+                path.addLine(to: CGPoint(x: left + maxWidth, y: y + rowH))
                 path.stroke()
             }
 
             for (c, cell) in row.enumerated() where c < colCount {
-                let cellX = left + colW * CGFloat(c)
+                let cellX = colX[c]
+                let cellW = max(8, colWidths[c] - pad * 2)
                 let text = cell.paragraphs.map { $0.text }.joined(separator: " ")
-                let lines = wrapRichText(text, font: font, maxWidth: colW - pad * 2)
+                let lines = wrapRichText(text, font: font, maxWidth: cellW)
                 for (i, line) in lines.enumerated() {
                     (line as NSString).draw(
                         at: CGPoint(x: cellX + pad, y: y + pad + CGFloat(i) * lineH),
@@ -200,8 +207,10 @@ enum DocumentPDFRenderer {
         let firstIndent = CGFloat(p.indentLeft + p.firstLineIndent)
         let restIndent = CGFloat(p.indentLeft)
 
+        // 预留安全余量：避免字符宽度累加的浮点误差或字体度量差异导致末字越过右边界被裁切。
+        let safetyInset: CGFloat = 2
         func availableWidth(forLine idx: Int) -> CGFloat {
-            maxWidth - (idx == 0 ? firstIndent : restIndent)
+            max(12, maxWidth - (idx == 0 ? firstIndent : restIndent) - safetyInset)
         }
 
         for run in p.runs {
@@ -222,11 +231,21 @@ enum DocumentPDFRenderer {
                 let candidate = buf + String(ch)
                 let w = (candidate as NSString).size(withAttributes: attr).width
                 let currentIdx = lines.count - 1
-                if w > availableWidth(forLine: currentIdx) && !buf.isEmpty {
+                let avail = availableWidth(forLine: currentIdx)
+                if w > avail && !buf.isEmpty {
+                    // 当前缓冲已成型：先落行，再从当前字符起新行
                     lines[currentIdx].append((buf, run))
                     lineWidth[currentIdx] += (buf as NSString).size(withAttributes: attr).width
                     lines.append([]); lineWidth.append(0)
                     buf = String(ch)
+                    // 极端情况：单个字符（超长不可断 token / emoji / 超大字号）本身就超过行宽。
+                    // 直接放入并立即断行，宁可越界一个字符也不能让它带着后续文字整段溢出。
+                    if (buf as NSString).size(withAttributes: attr).width > avail {
+                        lines[currentIdx].append((buf, run))
+                        lineWidth[currentIdx] += (buf as NSString).size(withAttributes: attr).width
+                        lines.append([]); lineWidth.append(0)
+                        buf = ""
+                    }
                 } else {
                     buf = candidate
                 }

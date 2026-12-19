@@ -33,7 +33,10 @@ enum HTMLRichParser {
     /// 富文本解析（供转 PDF）
     static func parse(data: Data, baseURL: URL? = nil) -> RichDocument {
         let html = decodeToString(data)
-        let roots = tokenize(html)
+        // 复用微信文章转换里验证过的清洗能力：中和隐藏样式/nowrap/绝对定位等，
+        // 解决 HTML 转 PDF 的文字超界与显示不全。
+        let sanitized = HTMLSanitizer.sanitize(html)
+        let roots = tokenize(sanitized)
         var ctx = Context(baseURL: baseURL)
         render(nodes: roots, style: InlineStyle(), ctx: &ctx)
         ctx.flushParagraph()
@@ -363,9 +366,14 @@ enum HTMLRichParser {
                     ctx.flushParagraph()
                     if let level = headingTags[tag] { ctx.current.headingLevel = level }
                     if let align = alignFrom(css["text-align"] ?? attrs["align"]) { ctx.current.align = align }
-                    if let ind = indentFrom(css) { ctx.current.indentLeft = ind }
-                    if let ti = fontSizeFrom(css["text-indent"] ?? "") { ctx.current.firstLineIndent = ti }
-                    render(nodes: node.children, style: style, ctx: &ctx)
+                    // 缩进钳制：网页里常见的超大 padding/margin-left 会把正文推出页面造成"文字超界"。
+                    // 限制在合理磅值内（正文宽约 480pt），保证折行有足够可用宽度。
+                    if let ind = indentFrom(css) { ctx.current.indentLeft = min(max(0, ind), 72) }
+                    if let ti = fontSizeFrom(css["text-indent"] ?? "") { ctx.current.firstLineIndent = min(max(-72, ti), 72) }
+                    // 关键修复：把块级标签自身的行内样式（font-size/color/粗斜体）向下传给 children。
+                    // 原先只传父 style，导致 <p style="font-size:28px;color:red"> 的样式丢失、字号异常。
+                    let childStyle = applyStyle(style, tag: tag, attrs: attrs, css: css)
+                    render(nodes: node.children, style: childStyle, ctx: &ctx)
                     ctx.flushParagraph()
                     continue
                 }
@@ -451,7 +459,9 @@ enum HTMLRichParser {
     // MARK: - 图片加载
 
     private static func loadImage(attrs: [String: String], css: [String: String], baseURL: URL?) -> (data: Data, width: Double?, height: Double?)? {
-        guard var src = attrs["src"] else { return nil }
+        // src 兜底 data-src：即使没经过预清洗（如直接调用）也能读到懒加载图片。
+        guard var src = (attrs["src"].flatMap { $0.isEmpty ? nil : $0 })
+                ?? attrs["data-src"] else { return nil }
         src = src.trimmingCharacters(in: .whitespacesAndNewlines)
         var data: Data? = nil
         if src.hasPrefix("data:") {
@@ -465,8 +475,11 @@ enum HTMLRichParser {
             data = try? Data(contentsOf: url)
         }
         guard let imageData = data, !imageData.isEmpty else { return nil }
-        let width = Double(attrs["width"] ?? "").flatMap { Double($0) } ?? fontSizeFrom(css["width"] ?? "")
-        let height = Double(attrs["height"] ?? "").flatMap { Double($0) } ?? fontSizeFrom(css["height"] ?? "")
+        var width = Double(attrs["width"] ?? "").flatMap { Double($0) } ?? fontSizeFrom(css["width"] ?? "")
+        var height = Double(attrs["height"] ?? "").flatMap { Double($0) } ?? fontSizeFrom(css["height"] ?? "")
+        // 钳制到合理范围（pt）：过大尺寸交给渲染器按页宽等比缩放，避免单次越界。
+        if let w = width { width = min(max(1, w), 600) }
+        if let h = height { height = min(max(1, h), 900) }
         return (imageData, width, height)
     }
 }
