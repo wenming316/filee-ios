@@ -162,6 +162,14 @@ final class ConversionViewModel: ObservableObject {
         try? fm.createDirectory(at: inbox, withIntermediateDirectories: true)
 
         for url in urls {
+            // 已经在自有 .FileeInbox（由 drainInboxFiles 从系统 Inbox 转移过来）的文件，
+            // 无需再复制，直接加入队列，避免产生重复副本。
+            if url.deletingLastPathComponent().lastPathComponent == ".FileeInbox",
+               FileManager.default.fileExists(atPath: url.path) {
+                copied.append(url)
+                continue
+            }
+
             // 外部 URL 可能带 security scope，先取访问权
             let didStart = url.startAccessingSecurityScopedResource()
 

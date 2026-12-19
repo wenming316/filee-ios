@@ -13,6 +13,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         let coordinator = ExternalFileCoordinator.shared
+        // 「用其他应用打开」传文件由系统落盘到 Documents/Inbox，冷启动先扫描它（最可靠，不依赖回调时机）。
+        coordinator.drainInboxFiles()
         if !coordinator.drainAppGroupHandoff() {
             // 自签环境 App Group 常失效，剪贴板是最可靠通道；冷启动也必须读一次。
             coordinator.drainClipboardHandoff()
@@ -30,8 +32,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         options: [UIApplication.OpenURLOptionsKey: Any] = [:]
     ) -> Bool {
         let coordinator = ExternalFileCoordinator.shared
-        // 分享扩展回跳时优先读 App Group 共享容器（数据通道），深链仅作唤醒信号；
-        // App Group 不可用时改读剪贴板（自签环境主通道）。
+        // 「用其他应用打开」传文件：先扫 Inbox（系统落盘目录），再读共享容器/剪贴板
+        coordinator.drainInboxFiles()
         if !coordinator.drainAppGroupHandoff() {
             coordinator.drainClipboardHandoff()
         }

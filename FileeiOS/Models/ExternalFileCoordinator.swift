@@ -100,6 +100,46 @@ final class ExternalFileCoordinator: ObservableObject {
     /// 分享扩展写入剪贴板的文件 Base64 标记（与 ShareViewController 保持一致）
     private static let b64Marker = "FILEE_SHARE_B64:"
 
+    /// 扫描 App 沙盒 Documents/Inbox/（系统"用其他应用打开"会把文件复制到这里），
+    /// 把文件转移到自有 .FileeInbox 后入队。这是 document open 最可靠的兜底：
+    /// 不依赖任何 URL 回调时机（冷启动 .onOpenURL 会丢、scene URLContexts 未接管、
+    /// 微信"用其他应用打开"传 docx 时 application(_:open:) 也可能不触发）。
+    /// 转移后 Inbox 清空，避免下次启动重复导入。
+    @discardableResult
+    func drainInboxFiles() -> [URL] {
+        let fm = FileManager.default
+        guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { return [] }
+        let inbox = docs.appendingPathComponent("Inbox", isDirectory: true)
+        guard fm.fileExists(atPath: inbox.path),
+              let files = try? fm.contentsOfDirectory(at: inbox, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) else {
+            return []
+        }
+        let stable = docs.appendingPathComponent(".FileeInbox", isDirectory: true)
+        try? fm.createDirectory(at: stable, withIntermediateDirectories: true)
+
+        var moved: [URL] = []
+        for url in files {
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else { continue }
+            let name = url.lastPathComponent
+            var dest = stable.appendingPathComponent(name)
+            if fm.fileExists(atPath: dest.path) {
+                let base = (name as NSString).deletingPathExtension
+                let ext = (name as NSString).pathExtension
+                let ts = Int(Date().timeIntervalSince1970)
+                dest = stable.appendingPathComponent(ext.isEmpty ? "\(base)-\(ts)" : "\(base)-\(ts).\(ext)")
+            }
+            if (try? fm.moveItem(at: url, to: dest)) != nil {
+                moved.append(dest)
+            } else if let data = try? Data(contentsOf: url), (try? data.write(to: dest)) != nil {
+                try? fm.removeItem(at: url)
+                moved.append(dest)
+            }
+        }
+        if !moved.isEmpty { enqueue(moved) }
+        return moved
+    }
+
     /// 兜底通道：从共享剪贴板读取带标记的内容（ad-hoc 自签下 App Group 可能失效，
     /// 剪贴板是唯一不依赖签名权限的跨进程通道）。读取后立即清除标记避免重复。
     /// 静默调用（App 启动/回前台）可能被 iOS 16+ 粘贴权限拦截，此时不清除标记，

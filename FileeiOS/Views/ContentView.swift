@@ -109,8 +109,13 @@ struct ContentView: View {
     /// 统一检查外部输入：先读 App Group 共享容器（分享扩展的可靠通道），
     /// 再 drain 深链 / onOpenURL 暂存的 URL，一起交给 VM 分流处理。
     private func checkExternalInput() {
-        // 三通道读取：App Group（付费账号可靠）→ 剪贴板（ad-hoc 自签可靠）→ 深链暂存
+        // 四通道读取：
+        // 1) Documents/Inbox ——「用其他应用打开」传文件由系统落盘到这里，最可靠，不依赖回调
+        // 2) App Group（付费账号可靠）
+        // 3) 剪贴板（ad-hoc 自签可靠）
+        // 4) 深链暂存
         // 每条通道内部会去重，且只读取一次（读到即清除标记）
+        externalFiles.drainInboxFiles()
         let got = externalFiles.drainAppGroupHandoff()
         if !got { externalFiles.drainClipboardHandoff() }
         drainExternalFiles()

@@ -14,6 +14,12 @@ enum ChangeLogData {
 
     /// 全部版本记录（新 → 旧）
     static let releases: [Release] = [
+        Release(version: "1.6.2", date: "2026-12-19", title: "修复用其他应用打开文件无反应", changes: [
+            "修复「用其他应用打开」选 Filee 后文件进不来、手动打开 App 也无法操作的根本问题",
+            "根因：系统把文件放到 App 的 Documents/Inbox，但冷启动时 URL 回调会丢失、代码也没扫描该目录",
+            "新增 Inbox 自动扫描：App 启动 / 回到前台 / 进首页时主动读取 Inbox 里的文件并加入转换队列",
+            "覆盖 Word/PDF/图片/EPUB/CEB 等全部格式，无需再手动复制粘贴，打开 Filee 即自动就位"
+        ]),
         Release(version: "1.6.1", date: "2026-12-19", title: "彻底修复分享文件无法导入", changes: [
             "修复自签环境下「用 Filee 打开/分享」所有格式文件都只能看到分享面板、无法跳转、手动打开也无文件的根本问题",
             "根因：分享扩展与主 App 是两个独立沙盒，App Group / URL 回跳 / 剪贴板路径在自签下全部失效，主 App 读不到扩展沙盒里的文件",
@@ -73,7 +79,7 @@ enum ChangeLogData {
 
     /// 当前 App 版本（来自 Bundle 的 CFBundleShortVersionString）
     static var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.6.1"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.6.2"
     }
 
     /// 当前构建号
