@@ -42,15 +42,12 @@ enum WeChatArticleConverter {
     /// 目标格式由调用方决定（默认 PDF，也支持 TXT/MD/DOCX 等文档目标）。
     static func convert(urlString: String, onProgress: @escaping (Double) -> Void) async throws -> URL {
         var trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              let check = URL(string: trimmed), check.scheme != nil else {
-            throw ConvertError.invalidURL
-        }
-        // 允许省略协议
+        guard !trimmed.isEmpty else { throw ConvertError.invalidURL }
+        // 允许省略协议（如 mp.weixin.qq.com/s/xxx）
         if !trimmed.hasPrefix("http://") && !trimmed.hasPrefix("https://") {
             trimmed = "https://" + trimmed
         }
-        guard let pageURL = URL(string: trimmed) else { throw ConvertError.invalidURL }
+        guard let pageURL = URL(string: trimmed), pageURL.host != nil else { throw ConvertError.invalidURL }
 
         onProgress(0.05)
         // 1) 抓页面
@@ -193,9 +190,8 @@ enum WeChatArticleConverter {
         for match in re.matches(in: fragment, options: [], range: full) {
             let tag = ns.substring(with: match.range)
             // 先取 data-src（真实图），再取 src
-            var raw = attribute("data-src", in: tag) ?? attribute("src", in: tag)
-            guard let r = raw else { continue }
-            raw = decodeEntities(r)
+            guard let attr = attribute("data-src", in: tag) ?? attribute("src", in: tag) else { continue }
+            let raw = decodeEntities(attr)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .replacingOccurrences(of: "\\/", with: "/")
             guard !raw.isEmpty, !raw.hasPrefix("data:") else { continue }
