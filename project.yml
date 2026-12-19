@@ -68,6 +68,17 @@ targets:
         LSSupportsOpeningDocumentsInPlace: false
         UIRequiresFullScreen: false
         ITSAppUsesNonExemptEncryption: false
+        # 让微信「用其他应用打开 / 分享」能把文章链接交给 Filee：
+        # 1) 注册 URL Scheme（filee 自定义 + http/https），系统据此把 https 链接列入打开方式；
+        # 2) CFBundleDocumentTypes 里的 public.url（见下）让分享面板识别本 App 可处理 URL。
+        CFBundleURLTypes:
+          - CFBundleURLName: "Filee Deep Link"
+            CFBundleURLSchemes:
+              - filee
+          - CFBundleURLName: "Web Links"
+            CFBundleURLSchemes:
+              - http
+              - https
         # 自定义/专有格式（系统无内置 UTI）必须在此声明，
         # 否则 iOS「打开方式 / 分享」不会把这类文件交给本 App。
         UTImportedTypeDeclarations:
@@ -94,6 +105,13 @@ targets:
                 - md
                 - markdown
         CFBundleDocumentTypes:
+          # 微信等 App 分享网页链接时传递的是 URL，声明 public.url 让 Filee 出现在「打开方式」列表。
+          - CFBundleTypeName: "Web URL"
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.url
+              - public.html
           - CFBundleTypeName: "All Supported Files"
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate

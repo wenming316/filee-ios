@@ -70,6 +70,38 @@ final class ConversionViewModel: ObservableObject {
         }
     }
 
+    /// 统一入口：处理从微信 / 其他 App「打开方式 / 分享」传入的 URL。
+    /// - http/https 链接：视为网页（公众号文章），走抓取清洗流程；
+    /// - 其余（file://、Inbox 文件）：走文件复制导入。
+    func importExternalURLs(_ urls: [URL]) async {
+        var fileURLs: [URL] = []
+        for url in urls {
+            let scheme = (url.scheme ?? "").lowercased()
+            if scheme == "http" || scheme == "https" {
+                await importWeChatArticle(url.absoluteString)
+            } else if scheme == "filee", let link = Self.extractDeepLink(from: url) {
+                // filee://https://mp.weixin.qq.com/s/xxx  或  filee://open?url=<encoded>
+                await importWeChatArticle(link)
+            } else {
+                fileURLs.append(url)
+            }
+        }
+        if !fileURLs.isEmpty { importExternalFiles(fileURLs) }
+    }
+
+    /// 从 filee:// 深链中还原真实网页链接
+    private static func extractDeepLink(from url: URL) -> String? {
+        let abs = url.absoluteString
+        if let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+           let target = q.first(where: { $0.name == "url" })?.value,
+           target.hasPrefix("http") {
+            return target
+        }
+        var rest = abs
+        if rest.hasPrefix("filee://") { rest = String(rest.dropFirst("filee://".count)) }
+        return rest.hasPrefix("http") ? rest : nil
+    }
+
     /// 处理从其他 App「打开方式 / 分享」传入的文件 URL。
     /// 外部 URL 带 security scope，必须在作用域内把文件复制到 App 自有目录，
     /// 否则作用域释放后读取会失败。复制后再走常规 addSources。

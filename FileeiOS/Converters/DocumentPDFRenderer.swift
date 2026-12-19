@@ -207,54 +207,68 @@ enum DocumentPDFRenderer {
         let firstIndent = CGFloat(p.indentLeft + p.firstLineIndent)
         let restIndent = CGFloat(p.indentLeft)
 
-        // 预留安全余量：避免字符宽度累加的浮点误差或字体度量差异导致末字越过右边界被裁切。
-        let safetyInset: CGFloat = 2
+        // 安全余量随字号增大：小字约 2pt，大字按比例，抵消字体度量差异导致的末字越界。
+        let safetyInset: CGFloat = max(2, baseSize * 0.12)
         func availableWidth(forLine idx: Int) -> CGFloat {
             max(12, maxWidth - (idx == 0 ? firstIndent : restIndent) - safetyInset)
         }
 
+        // 【关键修复】折行必须基于「当前行已累积宽度 lineWidth」（含之前所有 run 的片段），
+        // 不能像旧代码那样每个 run 用局部 buf 从 0 判断 —— 否则多个行内 run（span/strong/a）
+        // 叠加时会把同一行撑到接近两倍页宽，末端文字直接越界被裁。这是"截图仍超界"的真正根因。
         for run in p.runs {
             let f = font(for: run)
             let attr: [NSAttributedString.Key: Any] = [.font: f]
-            // 逐字符折行（支持中文），把片段落到当前行
-            var buf = ""
+            var buf = ""           // 当前 run 在当前行、尚未落行的片段
+            var bufWidth: CGFloat = 0
+
+            func flushBuf() {
+                guard !buf.isEmpty else { return }
+                let idx = lines.count - 1
+                lines[idx].append((buf, run))
+                lineWidth[idx] += bufWidth
+                buf = ""
+                bufWidth = 0
+            }
+
             for ch in run.text {
                 if ch == "\n" {
-                    if !buf.isEmpty {
-                        lines[lines.count - 1].append((buf, run))
-                        lineWidth[lineWidth.count - 1] += (buf as NSString).size(withAttributes: attr).width
-                        buf = ""
-                    }
+                    flushBuf()
                     lines.append([]); lineWidth.append(0)
                     continue
                 }
-                let candidate = buf + String(ch)
-                let w = (candidate as NSString).size(withAttributes: attr).width
-                let currentIdx = lines.count - 1
-                let avail = availableWidth(forLine: currentIdx)
-                if w > avail && !buf.isEmpty {
-                    // 当前缓冲已成型：先落行，再从当前字符起新行
-                    lines[currentIdx].append((buf, run))
-                    lineWidth[currentIdx] += (buf as NSString).size(withAttributes: attr).width
+                let chStr = String(ch)
+                let chW = (chStr as NSString).size(withAttributes: attr).width
+                if chW <= 0 { continue }
+                let idx = lines.count - 1
+                let avail = availableWidth(forLine: idx)
+                let used = lineWidth[idx]                 // 当前行已落片段宽度（跨 run 累积）
+                let projected = used + bufWidth + chW
+
+                if projected > avail && !buf.isEmpty {
+                    // 当前行放不下：先落本 run 片段，再另起一行
+                    flushBuf()
                     lines.append([]); lineWidth.append(0)
-                    buf = String(ch)
-                    // 极端情况：单个字符（超长不可断 token / emoji / 超大字号）本身就超过行宽。
-                    // 直接放入并立即断行，宁可越界一个字符也不能让它带着后续文字整段溢出。
-                    if (buf as NSString).size(withAttributes: attr).width > avail {
-                        lines[currentIdx].append((buf, run))
-                        lineWidth[currentIdx] += (buf as NSString).size(withAttributes: attr).width
+                    let newIdx = lines.count - 1
+                    if chW > availableWidth(forLine: newIdx) {
+                        // 单字符仍超宽（超大字号/不可断 token）：单独成行后立即断开，
+                        // 宁可这一个字符越界，也不让它拖着后续整段文字一起溢出。
+                        buf = chStr; bufWidth = chW
+                        flushBuf()
                         lines.append([]); lineWidth.append(0)
-                        buf = ""
+                    } else {
+                        buf = chStr; bufWidth = chW
                     }
+                } else if used + chW > avail && buf.isEmpty {
+                    // 当前行已被前面的 run 填满，本 run 首字符直接另起一行
+                    lines.append([]); lineWidth.append(0)
+                    buf = chStr; bufWidth = chW
                 } else {
-                    buf = candidate
+                    buf += chStr
+                    bufWidth += chW
                 }
             }
-            if !buf.isEmpty {
-                let currentIdx = lines.count - 1
-                lines[currentIdx].append((buf, run))
-                lineWidth[currentIdx] += (buf as NSString).size(withAttributes: attr).width
-            }
+            flushBuf()
         }
 
         var maxLineH: CGFloat = baseSize * 1.4
@@ -274,31 +288,40 @@ enum DocumentPDFRenderer {
             }
             let indent = idx == 0 ? firstIndent : restIndent
             let totalW = lineWidth[idx]
+            // 最后一道防线：即便折行后仍因字体度量差异/单字符超宽略微超界，
+            // 也整行等比缩小字号绘制，保证任何文字都不越过右边界被裁掉。
+            let drawAvail = max(12, maxWidth - indent)
+            let fitScale: CGFloat = totalW > drawAvail ? drawAvail / totalW : 1
+            func fitted(_ f: UIFont) -> UIFont { fitScale < 1 ? f.withSize(f.pointSize * fitScale) : f }
+            func widthOf(_ t: String, _ f: UIFont) -> CGFloat {
+                (t as NSString).size(withAttributes: [.font: f]).width
+            }
+
             var x = left + indent
             if p.align == .center {
-                x = left + indent + max(0, (maxWidth - indent - totalW) / 2)
+                x = left + indent + max(0, (drawAvail - totalW * fitScale) / 2)
             } else if p.align == .right {
-                x = left + indent + max(0, maxWidth - indent - totalW)
+                x = left + indent + max(0, drawAvail - totalW * fitScale)
             } else if p.align == .justify, idx < lines.count - 1, line.count > 1 {
                 // 简易两端对齐：把富余宽度摊到片段间隙
-                let extra = max(0, maxWidth - indent - totalW) / CGFloat(line.count - 1)
+                let extra = max(0, drawAvail - totalW * fitScale) / CGFloat(line.count - 1)
                 for piece in line {
-                    let f = font(for: piece.run)
+                    let f = fitted(font(for: piece.run))
                     let color = piece.run.color.map(uiColor) ?? UIColor.black
                     (piece.text as NSString).draw(at: CGPoint(x: x, y: y),
                         withAttributes: [.font: f, .foregroundColor: color])
-                    x += (piece.text as NSString).size(withAttributes: [.font: f]).width + extra
+                    x += widthOf(piece.text, f) + extra
                 }
                 y += maxLineH
                 continue
             }
             for piece in line {
-                let f = font(for: piece.run)
+                let f = fitted(font(for: piece.run))
                 let color = piece.run.color.map(uiColor) ?? UIColor.black
                 var attrs: [NSAttributedString.Key: Any] = [.font: f, .foregroundColor: color]
                 if piece.run.underline { attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue }
                 (piece.text as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: attrs)
-                x += (piece.text as NSString).size(withAttributes: [.font: f]).width
+                x += widthOf(piece.text, f)
             }
             y += maxLineH
         }

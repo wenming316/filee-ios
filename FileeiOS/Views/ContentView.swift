@@ -98,7 +98,8 @@ struct ContentView: View {
     private func drainExternalFiles() {
         let urls = externalFiles.drain()
         if !urls.isEmpty {
-            vm.importExternalFiles(urls)
+            // 统一分流：网页链接（微信文章）走抓取，文件走复制导入
+            Task { await vm.importExternalURLs(urls) }
         }
     }
 
