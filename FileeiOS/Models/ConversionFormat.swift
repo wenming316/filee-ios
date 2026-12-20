@@ -92,8 +92,9 @@ enum Formats {
         .init(id: "jpg",  ext: "jpg",  kind: .image,    label: "JPG",  detail: "把每页导出为 JPG", utType: .jpeg),
         .init(id: "png",  ext: "png",  kind: .image,    label: "PNG",  detail: "把每页导出为 PNG", utType: .png),
         .init(id: "pdf",  ext: "pdf",  kind: .pdf,      label: "PDF",  detail: "合并 / 压缩 PDF", utType: .pdf),
-        .init(id: "docx", ext: "docx", kind: .document, label: "DOCX", detail: "提取文字生成 Word", utType: UTType("org.openxmlformats.wordprocessingml.document")),
-        .init(id: "pptx", ext: "pptx", kind: .document, label: "PPTX", detail: "每页转幻灯片（图片版）", utType: UTType("org.openxmlformats.presentationml.presentation")),
+        .init(id: "docx", ext: "docx", kind: .document, label: "DOCX", detail: "每页原样嵌入 Word（高保真）", utType: UTType("org.openxmlformats.wordprocessingml.document")),
+        .init(id: "pptx", ext: "pptx", kind: .document, label: "PPTX", detail: "每页一幻灯片（高保真图片版）", utType: UTType("org.openxmlformats.presentationml.presentation")),
+        .init(id: "xlsx", ext: "xlsx", kind: .document, label: "XLSX", detail: "每页一工作表（高保真图片版）", utType: UTType("org.openxmlformats.spreadsheetml.sheet")),
         .init(id: "txt",  ext: "txt",  kind: .document, label: "TXT",  detail: "提取每页文字", utType: .plainText)
     ]
 

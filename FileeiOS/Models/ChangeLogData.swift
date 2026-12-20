@@ -14,6 +14,13 @@ enum ChangeLogData {
 
     /// 全部版本记录（新 → 旧）
     static let releases: [Release] = [
+        Release(version: "1.7.0", date: "2026-12-20", title: "PDF 转 Office 高保真引擎", changes: [
+            "调研 GitHub 高星项目（pdf2docx 3554★、PyMuPDF 11355★、pdf2pptx 87★），移植其逐页版面保真思路",
+            "彻底替换旧 PDF→DOCX 纯文本低保真实现：现在每页以 144 DPI 原样嵌入 Word，页边距为 0、页面尺寸匹配，文字/表格/图片/公式/印章版式 100% 还原",
+            "PDF→PPTX 升级：演示文稿比例取 PDF 首页，后续页等比缩放居中，不再固定 16:9 拉伸变形",
+            "新增 PDF→XLSX：每页生成一个工作表，页面图片原样嵌入，打印区域与页面设置匹配原 PDF",
+            "三种 Office 输出均为高保真图片版：优先还原页面版式，Office 内文字不可直接编辑；全程本地离线"
+        ]),
         Release(version: "1.6.3", date: "2026-12-20", title: "彻底修复用 Filee 打开文件进不来", changes: [
             "根因确认：之前分享扩展声明了「支持文件」，导致选 Filee 打开文件时命中扩展沙盒，文件根本没落到主 App 的 Documents/Inbox（Filza 查 Inbox 为空即为证据）",
             "自签环境下扩展沙盒与主 App 隔离，App Group/回跳/剪贴板全断，所以文件永远传不到主 App、打开 Filee 也无任何操作",
@@ -86,7 +93,7 @@ enum ChangeLogData {
 
     /// 当前 App 版本（来自 Bundle 的 CFBundleShortVersionString）
     static var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.6.3"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.7.0"
     }
 
     /// 当前构建号

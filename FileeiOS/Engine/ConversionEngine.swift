@@ -47,7 +47,12 @@ enum ConversionEngine {
                 // PDF 压缩
                 return try await PDFConverter.compressPDF(source: job.sourceURL, settings: settings)
             }
-            // PDF -> DOCX / PPTX / TXT
+            // PDF -> Office：逐页高分辨率渲染后嵌入 DOCX/PPTX/XLSX，版式 100% 还原。
+            // 参考 pdf2docx / PyMuPDF / pdf2pptx 的逐页版面保真策略。
+            if ext == "docx" || ext == "pptx" || ext == "xlsx" {
+                return try await PDFOfficeConverter.convert(source: job.sourceURL, target: job.target, settings: settings)
+            }
+            // PDF -> TXT：纯文字提取
             return try await DocumentConverter.convert(source: job.sourceURL, target: job.target, settings: settings)
 
         case .video:
