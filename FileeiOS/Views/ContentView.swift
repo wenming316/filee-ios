@@ -6,6 +6,11 @@ struct ContentView: View {
     @EnvironmentObject var settingsStore: SettingsStore
     @ObservedObject private var externalFiles = ExternalFileCoordinator.shared
     @Environment(\.scenePhase) private var scenePhase
+    // 响应式核心：用 size class 驱动布局，而不是按机型/方向分支。
+    // iPhone 竖屏 = compact/regular；iPad 全屏、折叠屏内屏（半开/展开）= regular/regular；
+    // iPhone 横屏 = compact/compact。折叠屏外屏 = compact/regular（同普通 iPhone）。
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     @State private var showFileImporter = false
     @State private var showPhotoPicker = false
@@ -15,27 +20,24 @@ struct ContentView: View {
     @State private var weChatLink = ""
 
     private var accent: Color { Color(hex: settingsStore.settings.accentColorHex) }
+    /// 宽松宽度（iPad / 折叠屏内屏 / 大屏横屏）走双栏，紧凑宽度（iPhone / 折叠屏外屏）走单栏。
+    private var isWide: Bool { horizontalSizeClass == .regular }
+    /// 紧凑高度（iPhone 横屏）用横向紧凑 hero，避免纵向空间被大图标占满。
+    private var isCompactHeight: Bool { verticalSizeClass == .compact }
 
     var body: some View {
         NavigationStack {
-            ZStack(alignment: .bottom) {
-                ScrollView {
-                    VStack(spacing: 20) {
-                        heroSection
-                        shareNoticeBanner
-                        importButtons
-                        if !vm.jobs.isEmpty {
-                            formatDonutSection
-                            jobListSection
-                        } else {
-                            emptyState
-                        }
-                        versionFooter
-                        Spacer(minLength: 120)
-                    }
-                    .padding()
-                }
-
+            ScrollView {
+                contentLayout
+                    .padding(.horizontal, isWide ? 24 : 16)
+                    .padding(.top, 4)
+                    // 大屏限宽居中：避免 iPad / 折叠屏内屏上内容被拉成一条极宽的长带。
+                    .frame(maxWidth: isWide ? 980 : .infinity)
+                    .frame(maxWidth: .infinity)
+            }
+            // 底部动作栏用 safeAreaInset 容纳：系统自动为其在滚动内容下方留出空间，
+            // 单栏 / 双栏都不会遮挡内容，也无需硬编码 Spacer 高度。
+            .safeAreaInset(edge: .bottom) {
                 if !vm.jobs.isEmpty {
                     bottomActionBar
                 }
@@ -149,21 +151,82 @@ struct ContentView: View {
         }
     }
 
+    // MARK: - 响应式内容布局
+
+    @ViewBuilder
+    private var contentLayout: some View {
+        if isWide {
+            // iPad / 折叠屏内屏：左右双栏，左列操作、右列格式与队列，充分利用宽屏。
+            HStack(alignment: .top, spacing: 24) {
+                VStack(spacing: 20) {
+                    heroSection
+                    shareNoticeBanner
+                    importButtons
+                }
+                .frame(maxWidth: .infinity, alignment: .top)
+
+                VStack(spacing: 20) {
+                    formatAndJobs
+                    versionFooter
+                }
+                .frame(maxWidth: .infinity, alignment: .top)
+            }
+        } else {
+            // iPhone / 折叠屏外屏：单列纵排。
+            VStack(spacing: 20) {
+                heroSection
+                shareNoticeBanner
+                importButtons
+                formatAndJobs
+                versionFooter
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var formatAndJobs: some View {
+        if !vm.jobs.isEmpty {
+            formatDonutSection
+            jobListSection
+        } else {
+            emptyState
+        }
+    }
+
     // MARK: - 顶部说明
 
     private var heroSection: some View {
-        VStack(spacing: 6) {
-            Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
-                .font(.system(size: 44))
-                .foregroundStyle(accent)
-            Text("拖一下，放一下，转好了")
-                .font(.headline)
-            Text("选择文件 → 在圆环上选目标格式 → 本地离线转换。文件不会上传到任何地方。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
+        Group {
+            if isCompactHeight {
+                // 横屏紧凑布局：图标 + 文案横向排列，节省垂直空间。
+                HStack(spacing: 12) {
+                    Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                        .font(.title)
+                        .foregroundStyle(accent)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("拖一下，放一下，转好了")
+                            .font(.headline)
+                        Text("选文件 → 选格式 → 本地离线转换，文件不上传。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                VStack(spacing: 6) {
+                    Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                        .font(.system(size: 44))
+                        .foregroundStyle(accent)
+                    Text("拖一下，放一下，转好了")
+                        .font(.headline)
+                    Text("选择文件 → 在圆环上选目标格式 → 本地离线转换。文件不会上传到任何地方。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+            }
         }
-        .frame(maxWidth: .infinity)
         .padding(.vertical, 8)
     }
 
@@ -269,6 +332,7 @@ struct ContentView: View {
 
     private var importButtons: some View {
         VStack(spacing: 12) {
+            // 两个按钮等宽并排，frame(maxWidth: .infinity) 让它们在任意屏宽下自适应。
             HStack(spacing: 12) {
                 Button {
                     showFileImporter = true
@@ -334,6 +398,7 @@ struct ContentView: View {
             ) { format in
                 vm.applyFormatToAll(format)
             }
+            .frame(maxWidth: .infinity)
         }
         .padding()
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
@@ -399,6 +464,7 @@ struct ContentView: View {
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)
         .padding(.top, 4)
+        .frame(maxWidth: .infinity)
     }
 
     // MARK: - 底部转换按钮
@@ -427,6 +493,8 @@ struct ContentView: View {
                 .foregroundStyle(.secondary)
         }
         .padding()
+        .frame(maxWidth: isWide ? 980 : .infinity)
+        .frame(maxWidth: .infinity)
         .background(.bar)
     }
 }

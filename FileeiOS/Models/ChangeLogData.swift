@@ -14,6 +14,12 @@ enum ChangeLogData {
 
     /// 全部版本记录（新 → 旧）
     static let releases: [Release] = [
+        Release(version: "1.8.0", date: "2026-12-20", title: "全设备界面适配：iPhone / iPad / 折叠屏", changes: [
+            "改用 size class 驱动布局：iPhone 与折叠屏外屏单栏，iPad 与折叠屏内屏（半开/展开）自动双栏，不再按机型或方向写死",
+            "宽屏内容限宽居中，避免 iPad / 折叠屏内屏上被拉成极宽长条；底部操作栏改用安全区容纳，单双栏均不遮挡内容",
+            "iPhone 横屏采用紧凑横向布局，节省纵向空间；品牌圆环改为按可用宽度自适应并支持系统动态字体，小屏不溢出、大屏不过大",
+            "任务行图标、提示条等组件跟随动态字体缩放，长文本自动换行；移除所有 UIScreen.main 屏幕尺寸假设"
+        ]),
         Release(version: "1.7.3", date: "2026-12-20", title: "修复 PDF 转 Office 内容缩小、与原文档不一致", changes: [
             "修复 PDF 转 DOCX/PPTX/XLSX 后页面内容被缩小约一半、偏移到页面中下部的问题",
             "根因：旧渲染器把已乘倍率的像素尺寸当作画布 point 尺寸，又叠加 UIGraphicsImageRenderer 默认的 3x 缩放，导致内容和画布坐标系错位、只画到约 1/2",
@@ -111,7 +117,7 @@ enum ChangeLogData {
 
     /// 当前 App 版本（来自 Bundle 的 CFBundleShortVersionString）
     static var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.7.3"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.8.0"
     }
 
     /// 当前构建号

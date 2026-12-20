@@ -5,13 +5,15 @@ struct JobRowView: View {
     let job: ConversionJob
     let accent: Color
     @State private var previewURL: URL?
+    // 图标尺寸跟随 Dynamic Type，用户放大字号时不会被固定 34pt 挤住。
+    @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 34
 
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: job.kind.symbol)
                 .font(.title3)
                 .foregroundStyle(accent)
-                .frame(width: 34, height: 34)
+                .frame(width: iconSize, height: iconSize)
                 .background(accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
 
             VStack(alignment: .leading, spacing: 4) {
