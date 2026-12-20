@@ -348,14 +348,15 @@ enum DocumentPDFRenderer {
 
     /// 把 PDF 每页渲染成图片（供 PPTX 图片版导出）
     static func pdfPageImages(source: URL, scale: CGFloat = 2.0) throws -> [UIImage] {
-        guard let doc = PDFDocument(url: source) else {
+        guard let doc = PDFDocument(url: source),
+              let cgDoc = CGPDFDocument(source as CFURL) else {
             throw ConvertError.readFailed(source.lastPathComponent)
         }
         var images: [UIImage] = []
         for i in 0..<doc.pageCount {
-            guard let page = doc.page(at: i) else { continue }
-            // v1.7.1：统一渲染器正确处理 /Rotate，避免旋转页面导出的图片倒置。
-            guard let rendered = PDFPageRenderer.render(page: page, scale: scale) else { continue }
+            // v1.7.2：CGPDFPage + getDrawingTransform 正确应用 /Rotate，输出正向页面。
+            guard let cgPage = cgDoc.page(at: i + 1),
+                  let rendered = PDFPageRenderer.render(page: cgPage, scale: scale) else { continue }
             images.append(rendered.image)
         }
         return images

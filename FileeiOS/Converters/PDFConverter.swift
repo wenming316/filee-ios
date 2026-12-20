@@ -12,7 +12,8 @@ enum PDFConverter {
         target: ConversionFormat,
         settings: AppSettings
     ) async throws -> [URL] {
-        guard let document = PDFDocument(url: source) else {
+        guard let document = PDFDocument(url: source),
+              let cgDocument = CGPDFDocument(source as CFURL) else {
             throw ConvertError.readFailed(source.lastPathComponent)
         }
         let baseName = source.deletingPathExtension().lastPathComponent
@@ -21,10 +22,10 @@ enum PDFConverter {
 
         for index in 0..<document.pageCount {
             autoreleasepool {
-                guard let page = document.page(at: index) else { return }
                 let scale = settings.pdfRenderScale
-                // v1.7.1：统一渲染器正确处理 /Rotate，避免旋转页面导出为图片时倒置。
-                guard let rendered = PDFPageRenderer.render(page: page, scale: scale) else { return }
+                // v1.7.2：CGPDFPage + getDrawingTransform 正确应用 /Rotate，输出正向页面。
+                guard let cgPage = cgDocument.page(at: index + 1),
+                      let rendered = PDFPageRenderer.render(page: cgPage, scale: scale) else { return }
                 let image = rendered.image
 
                 let suffix = "-page\(index + 1)"
@@ -93,15 +94,16 @@ enum PDFConverter {
         source: URL,
         settings: AppSettings
     ) async throws -> [URL] {
-        guard let document = PDFDocument(url: source) else {
+        guard let document = PDFDocument(url: source),
+              let cgDocument = CGPDFDocument(source as CFURL) else {
             throw ConvertError.readFailed(source.lastPathComponent)
         }
         let compressed = PDFDocument()
         for index in 0..<document.pageCount {
             autoreleasepool {
-                guard let page = document.page(at: index) else { return }
-                // v1.7.1：统一渲染器正确处理 /Rotate，避免压缩后旋转页面倒置。
-                guard let rendered = PDFPageRenderer.render(page: page, scale: 1.5) else { return }
+                // v1.7.2：CGPDFPage + getDrawingTransform 正确应用 /Rotate，输出正向页面。
+                guard let cgPage = cgDocument.page(at: index + 1),
+                      let rendered = PDFPageRenderer.render(page: cgPage, scale: 1.5) else { return }
                 let image = rendered.image
                 if let data = image.jpegData(compressionQuality: CGFloat(settings.imageQuality)),
                    let newImage = UIImage(data: data),

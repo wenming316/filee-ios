@@ -14,6 +14,12 @@ enum ChangeLogData {
 
     /// 全部版本记录（新 → 旧）
     static let releases: [Release] = [
+        Release(version: "1.7.2", date: "2026-12-20", title: "彻底修复 PDF 旋转页面倒置", changes: [
+            "再次修复带旋转标记的 PDF 转 DOCX/图片后整页倒置：1.7.1 的补偿方案在真机无效",
+            "根因：PDFPage.rotation setter 不改变底层绘制方向，且 iOS 上 PDFPage.draw 对 /Rotate 处理不可靠",
+            "改用 Apple 官方 QuartzDemo 的 CGPDFPage + getDrawingTransform 渲染，自动应用页面旋转，输出恒为正向",
+            "覆盖 PDF→Office、PDF→图片、PDF 压缩、各格式转 PDF 的全部页面渲染路径"
+        ]),
         Release(version: "1.7.1", date: "2026-12-20", title: "修复 PDF 旋转页面转换倒置", changes: [
             "修复带 /Rotate 旋转标记的 PDF（如扫描件、准考证）转出后整页倒转/侧倒的问题",
             "根因：iOS 上 PDFKit 逐页绘制时不会自动应用页面旋转标记，旧代码直接按原始方向画出",
@@ -99,7 +105,7 @@ enum ChangeLogData {
 
     /// 当前 App 版本（来自 Bundle 的 CFBundleShortVersionString）
     static var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.7.1"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.7.2"
     }
 
     /// 当前构建号

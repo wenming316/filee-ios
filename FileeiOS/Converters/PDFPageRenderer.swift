@@ -1,86 +1,70 @@
 import Foundation
 import UIKit
 import PDFKit
+import CoreGraphics
 
-/// PDF 页面渲染统一入口：正确处理页面的 /Rotate 旋转标记。
+/// PDF 页面渲染统一入口：用 CoreGraphics 的 CGPDFPage 渲染，正确处理页面旋转（/Rotate）。
 ///
-/// 背景（v1.7.1 关键修复）：
-/// iOS 上 PDFKit 的 `PDFPage.draw(with:to:)` 在 UIGraphicsImageRenderer 上下文里
-/// **不会可靠地应用页面的 /Rotate**（Apple 文档声称会考虑旋转，但 iOS 真机实测
-/// 带 /Rotate 90/180/270 的页面会按原始方向画出）。这就是"准考证 PDF 转出来是倒的"
-/// 的根因——这类页面带 /Rotate 180，被原样绘制，视觉上整体倒转。
-///
-/// 策略（对 draw 是否隐式旋转都免疫）：
-/// 1) 读取 page.rotation，临时把页面 rotation 归零，确保 draw 画出「未旋转的原始内容」；
-/// 2) 按原始 rotation 对结果 UIImage 手动旋转到正向（UIKit 顺时针为正）；
-/// 3) 90/270 时交换画布宽高，保证不裁切。
+/// 为什么不用 PDFKit 的 `PDFPage.draw(with:to:)`（v1.7.1 失败根因）：
+/// - iOS 上 `PDFPage.draw(with:to:)` 在 UIGraphicsImageRenderer 上下文里对 /Rotate
+///   的处理不可靠；尝试"临时把 page.rotation 归零再手动旋"也不生效——
+///   `PDFPage.rotation` setter 并不改变底层内容流的绘制方向。
+/// - 改用 Apple 官方 QuartzDemo 的做法：`CGPDFPage.getDrawingTransform` 会返回
+///   "including any base rotations necessary to display the PDF page correctly" 的变换，
+///   无论页面带 /Rotate 0/90/180/270 都能画出正向页面，且不依赖任何 setter。
 enum PDFPageRenderer {
 
-    /// 单页渲染结果
     struct RenderedPage {
         let image: UIImage
-        /// 旋转后的显示尺寸（pt），供 Office 页面尺寸匹配使用
+        /// 旋转到正向后的显示尺寸（pt），供 Office 页面尺寸匹配使用
         let displaySize: CGSize
     }
 
-    /// 把 PDF 页面渲染为「正向」图片。
+    /// 从 PDF 文件 URL 渲染指定页（0-based）。
     /// - Parameters:
-    ///   - page: PDF 页面
-    ///   - scale: 渲染倍率（如 2.0 = 144 DPI）
-    ///   - background: 背景色，默认白色
-    static func render(page: PDFPage, scale: CGFloat,
+    ///   - url: PDF 文件地址
+    ///   - pageIndex: 页码，从 0 开始
+    ///   - scale: 渲染倍率（2.0 = 144 DPI）
+    static func render(url: URL, pageIndex: Int, scale: CGFloat,
                        background: UIColor = .white) -> RenderedPage? {
-        let box = page.bounds(for: .mediaBox)
+        guard let document = CGPDFDocument(url as CFURL),
+              let page = document.page(at: pageIndex + 1) else { return nil }
+        return render(page: page, scale: scale, background: background)
+    }
+
+    /// 渲染单个 CGPDFPage，自动应用 /Rotate，输出正向图片。
+    static func render(page: CGPDFPage, scale: CGFloat,
+                       background: UIColor = .white) -> RenderedPage? {
+        let box = page.getBoxRect(.mediaBox)
         guard box.width > 0, box.height > 0 else { return nil }
 
-        let rotation = ((page.rotation % 360) + 360) % 360
-        let sideways = (rotation == 90 || rotation == 270)
-
-        // 未旋转时的原始像素尺寸（按 mediaBox）
-        let rawSize = CGSize(width: ceil(box.width * scale),
-                             height: ceil(box.height * scale))
-        // 旋转到正向后的显示尺寸（pt）
+        let angle = ((page.rotationAngle % 360) + 360) % 360
+        let sideways = (angle == 90 || angle == 270)
+        // 正向显示尺寸（pt）：90/270 时宽高交换
         let displaySize = CGSize(width: sideways ? box.height : box.width,
                                  height: sideways ? box.width : box.height)
-        let finalSize = CGSize(width: ceil(displaySize.width * scale),
+        let pixelSize = CGSize(width: ceil(displaySize.width * scale),
                                height: ceil(displaySize.height * scale))
+        let targetRect = CGRect(origin: .zero, size: pixelSize)
 
-        // ① 临时归零 rotation，画出未旋转的原始内容
-        let savedRotation = page.rotation
-        page.rotation = 0
-        let rawImage: UIImage = autoreleasepool {
-            let renderer = UIGraphicsImageRenderer(size: rawSize)
-            return renderer.image { ctx in
-                background.setFill()
-                ctx.fill(CGRect(origin: .zero, size: rawSize))
-                ctx.cgContext.scaleBy(x: scale, y: scale)
-                // mediaBox 原点可能非 0，先平移到原点
-                ctx.cgContext.translateBy(x: -box.origin.x, y: -box.origin.y)
-                page.draw(with: .mediaBox, to: ctx.cgContext)
-            }
-        }
-        page.rotation = savedRotation
-
-        // ② 无旋转直接返回
-        guard rotation != 0 else {
-            return RenderedPage(image: rawImage, displaySize: displaySize)
-        }
-
-        // ③ 手动把原始内容旋转到「正向」。
-        // UIKit 坐标系 y 向下，rotate(by:) 正角度为顺时针；
-        // PDF /Rotate 表示页面需"顺时针旋转指定角度后显示"，故用 +rotation 旋正。
-        let upright: UIImage = autoreleasepool {
-            let renderer = UIGraphicsImageRenderer(size: finalSize)
-            return renderer.image { ctx in
-                background.setFill()
-                ctx.fill(CGRect(origin: .zero, size: finalSize))
+        let image = autoreleasepool {
+            UIGraphicsImageRenderer(size: pixelSize).image { ctx in
                 let c = ctx.cgContext
-                c.translateBy(x: finalSize.width / 2, y: finalSize.height / 2)
-                c.rotate(by: CGFloat(rotation) * .pi / 180)
-                c.translateBy(x: -rawImage.size.width / 2, y: -rawImage.size.height / 2)
-                rawImage.draw(in: CGRect(origin: .zero, size: rawImage.size))
+                background.setFill()
+                c.fill(targetRect)
+
+                // CoreGraphics PDF 坐标原点在左下、y 向上；UIKit 图像上下文原点在左上、y 向下。
+                // 先按 Apple QuartzDemo 翻转上下文，再用 getDrawingTransform 把页面
+                // （含 /Rotate）等比适配到 targetRect，最后 drawPDFPage。
+                c.translateBy(x: 0, y: pixelSize.height)
+                c.scaleBy(x: 1, y: -1)
+
+                let transform = page.getDrawingTransform(
+                    .mediaBox, rect: targetRect, rotate: 0, preserveAspectRatio: true)
+                c.concatenate(transform)
+                c.drawPDFPage(page)
             }
         }
-        return RenderedPage(image: upright, displaySize: displaySize)
+        return RenderedPage(image: image, displaySize: displaySize)
     }
 }

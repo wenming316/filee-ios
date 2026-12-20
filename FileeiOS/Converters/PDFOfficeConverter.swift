@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import PDFKit
+import CoreGraphics
 
 /// PDF → Microsoft Office 高保真转换器。
 ///
@@ -26,6 +27,9 @@ enum PDFOfficeConverter {
         guard document.pageCount > 0 else {
             throw ConvertError.readFailed("PDF 没有可转换的页面")
         }
+        guard let cgDocument = CGPDFDocument(source as CFURL) else {
+            throw ConvertError.readFailed(source.lastPathComponent)
+        }
 
         let fm = FileManager.default
         let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -38,9 +42,9 @@ enum PDFOfficeConverter {
         pages.reserveCapacity(document.pageCount)
 
         for index in 0..<document.pageCount {
-            guard let page = document.page(at: index) else { continue }
-            // v1.7.1：用统一渲染器正确处理 /Rotate，避免带旋转标记的页面转出来是倒的。
-            guard let rendered = PDFPageRenderer.render(page: page, scale: scale) else { continue }
+            // v1.7.2：CGPDFPage + getDrawingTransform 正确应用 /Rotate，输出正向页面。
+            guard let cgPage = cgDocument.page(at: index + 1),
+                  let rendered = PDFPageRenderer.render(page: cgPage, scale: scale) else { continue }
             guard let data = rendered.image.pngData() else { continue }
             let imageURL = temp.appendingPathComponent(String(format: "page-%04d.png", index + 1))
             try data.write(to: imageURL)
