@@ -15,13 +15,6 @@ import PDFKit
 /// 代价是 Office 内为页面图片，文字不可直接编辑。
 enum PDFOfficeConverter {
 
-    /// 单页渲染结果。图片落临时文件，避免大 PDF 全部驻留内存。
-    struct RenderedPage {
-        let imageURL: URL
-        /// 原始 PDF 页面尺寸（pt）
-        let pointSize: CGSize
-    }
-
     static func convert(
         source: URL,
         target: ConversionFormat,
@@ -41,7 +34,7 @@ enum PDFOfficeConverter {
 
         // 2x = 144 DPI，兼顾清晰度与文件体积；A4 每页约 1190×1684 px。
         let scale: CGFloat = 2.0
-        var pages: [RenderedPage] = []
+        var pages: [OOXMLWriter.PageImage] = []
         pages.reserveCapacity(document.pageCount)
 
         for index in 0..<document.pageCount {
@@ -60,7 +53,7 @@ enum PDFOfficeConverter {
             guard let data = image.pngData() else { continue }
             let imageURL = temp.appendingPathComponent(String(format: "page-%04d.png", index + 1))
             try data.write(to: imageURL)
-            pages.append(RenderedPage(imageURL: imageURL, pointSize: bounds.size))
+            pages.append(OOXMLWriter.PageImage(imageURL: imageURL, pointSize: bounds.size))
         }
 
         guard !pages.isEmpty else {
