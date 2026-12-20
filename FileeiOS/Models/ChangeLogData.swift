@@ -14,6 +14,12 @@ enum ChangeLogData {
 
     /// 全部版本记录（新 → 旧）
     static let releases: [Release] = [
+        Release(version: "1.7.3", date: "2026-12-20", title: "修复 PDF 转 Office 内容缩小、与原文档不一致", changes: [
+            "修复 PDF 转 DOCX/PPTX/XLSX 后页面内容被缩小约一半、偏移到页面中下部的问题",
+            "根因：旧渲染器把已乘倍率的像素尺寸当作画布 point 尺寸，又叠加 UIGraphicsImageRenderer 默认的 3x 缩放，导致内容和画布坐标系错位、只画到约 1/2",
+            "重写渲染器：画布用 PDF 原始 pt 尺寸，像素倍率统一交给 format.scale 控制，绘制目标矩形与画布使用同一坐标系，输出与原页面 1:1 对齐",
+            "同时保留对 /Rotate 旋转标记的正确处理，正向与旋转页面均与原文档一致"
+        ]),
         Release(version: "1.7.2", date: "2026-12-20", title: "彻底修复 PDF 旋转页面倒置", changes: [
             "再次修复带旋转标记的 PDF 转 DOCX/图片后整页倒置：1.7.1 的补偿方案在真机无效",
             "根因：PDFPage.rotation setter 不改变底层绘制方向，且 iOS 上 PDFPage.draw 对 /Rotate 处理不可靠",
@@ -105,7 +111,7 @@ enum ChangeLogData {
 
     /// 当前 App 版本（来自 Bundle 的 CFBundleShortVersionString）
     static var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.7.2"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.7.3"
     }
 
     /// 当前构建号
