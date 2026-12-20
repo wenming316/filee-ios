@@ -14,6 +14,12 @@ enum ChangeLogData {
 
     /// 全部版本记录（新 → 旧）
     static let releases: [Release] = [
+        Release(version: "1.7.1", date: "2026-12-20", title: "修复 PDF 旋转页面转换倒置", changes: [
+            "修复带 /Rotate 旋转标记的 PDF（如扫描件、准考证）转出后整页倒转/侧倒的问题",
+            "根因：iOS 上 PDFKit 逐页绘制时不会自动应用页面旋转标记，旧代码直接按原始方向画出",
+            "新增统一 PDF 页面渲染器：先按未旋转方向绘制，再按页面角度手动旋正，横竖版页面均正确",
+            "覆盖 PDF→Office、PDF→图片、PDF 压缩、以及各格式转 PDF 所引用的全部页面渲染路径"
+        ]),
         Release(version: "1.7.0", date: "2026-12-20", title: "PDF 转 Office 高保真引擎", changes: [
             "调研 GitHub 高星项目（pdf2docx 3554★、PyMuPDF 11355★、pdf2pptx 87★），移植其逐页版面保真思路",
             "彻底替换旧 PDF→DOCX 纯文本低保真实现：现在每页以 144 DPI 原样嵌入 Word，页边距为 0、页面尺寸匹配，文字/表格/图片/公式/印章版式 100% 还原",
@@ -93,7 +99,7 @@ enum ChangeLogData {
 
     /// 当前 App 版本（来自 Bundle 的 CFBundleShortVersionString）
     static var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.7.0"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.7.1"
     }
 
     /// 当前构建号

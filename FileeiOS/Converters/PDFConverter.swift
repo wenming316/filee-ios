@@ -22,17 +22,10 @@ enum PDFConverter {
         for index in 0..<document.pageCount {
             autoreleasepool {
                 guard let page = document.page(at: index) else { return }
-                let bounds = page.bounds(for: .mediaBox)
                 let scale = settings.pdfRenderScale
-                let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
-
-                let renderer = UIGraphicsImageRenderer(size: size)
-                let image = renderer.image { ctx in
-                    UIColor.white.setFill()
-                    ctx.fill(CGRect(origin: .zero, size: size))
-                    ctx.cgContext.scaleBy(x: scale, y: scale)
-                    page.draw(with: .mediaBox, to: ctx.cgContext)
-                }
+                // v1.7.1：统一渲染器正确处理 /Rotate，避免旋转页面导出为图片时倒置。
+                guard let rendered = PDFPageRenderer.render(page: page, scale: scale) else { return }
+                let image = rendered.image
 
                 let suffix = "-page\(index + 1)"
                 let url = uniqueURL(dir: dir, base: baseName, suffix: suffix, ext: target.ext)
@@ -107,15 +100,9 @@ enum PDFConverter {
         for index in 0..<document.pageCount {
             autoreleasepool {
                 guard let page = document.page(at: index) else { return }
-                let bounds = page.bounds(for: .mediaBox)
-                let size = CGSize(width: bounds.width * 1.5, height: bounds.height * 1.5)
-                let renderer = UIGraphicsImageRenderer(size: size)
-                let image = renderer.image { ctx in
-                    UIColor.white.setFill()
-                    ctx.fill(CGRect(origin: .zero, size: size))
-                    ctx.cgContext.scaleBy(x: 1.5, y: 1.5)
-                    page.draw(with: .mediaBox, to: ctx.cgContext)
-                }
+                // v1.7.1：统一渲染器正确处理 /Rotate，避免压缩后旋转页面倒置。
+                guard let rendered = PDFPageRenderer.render(page: page, scale: 1.5) else { return }
+                let image = rendered.image
                 if let data = image.jpegData(compressionQuality: CGFloat(settings.imageQuality)),
                    let newImage = UIImage(data: data),
                    let newPage = PDFPage(image: newImage) {

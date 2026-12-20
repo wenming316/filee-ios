@@ -39,21 +39,13 @@ enum PDFOfficeConverter {
 
         for index in 0..<document.pageCount {
             guard let page = document.page(at: index) else { continue }
-            let bounds = page.bounds(for: .mediaBox)
-            guard bounds.width > 0, bounds.height > 0 else { continue }
-
-            let pixelSize = CGSize(width: ceil(bounds.width * scale), height: ceil(bounds.height * scale))
-            let renderer = UIGraphicsImageRenderer(size: pixelSize)
-            let image = renderer.image { context in
-                UIColor.white.setFill()
-                context.fill(CGRect(origin: .zero, size: pixelSize))
-                context.cgContext.scaleBy(x: scale, y: scale)
-                page.draw(with: .mediaBox, to: context.cgContext)
-            }
-            guard let data = image.pngData() else { continue }
+            // v1.7.1：用统一渲染器正确处理 /Rotate，避免带旋转标记的页面转出来是倒的。
+            guard let rendered = PDFPageRenderer.render(page: page, scale: scale) else { continue }
+            guard let data = rendered.image.pngData() else { continue }
             let imageURL = temp.appendingPathComponent(String(format: "page-%04d.png", index + 1))
             try data.write(to: imageURL)
-            pages.append(OOXMLWriter.PageImage(imageURL: imageURL, pointSize: bounds.size))
+            // 用旋转后的显示尺寸匹配 Office 页面方向，避免横竖颠倒。
+            pages.append(OOXMLWriter.PageImage(imageURL: imageURL, pointSize: rendered.displaySize))
         }
 
         guard !pages.isEmpty else {

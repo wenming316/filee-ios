@@ -354,16 +354,9 @@ enum DocumentPDFRenderer {
         var images: [UIImage] = []
         for i in 0..<doc.pageCount {
             guard let page = doc.page(at: i) else { continue }
-            let bounds = page.bounds(for: .mediaBox)
-            let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
-            let renderer = UIGraphicsImageRenderer(size: size)
-            let image = renderer.image { ctx in
-                UIColor.white.setFill()
-                ctx.fill(CGRect(origin: .zero, size: size))
-                ctx.cgContext.scaleBy(x: scale, y: scale)
-                page.draw(with: .mediaBox, to: ctx.cgContext)
-            }
-            images.append(image)
+            // v1.7.1：统一渲染器正确处理 /Rotate，避免旋转页面导出的图片倒置。
+            guard let rendered = PDFPageRenderer.render(page: page, scale: scale) else { continue }
+            images.append(rendered.image)
         }
         return images
     }
