@@ -39,7 +39,49 @@ enum WebViewPDFRenderer {
         let decoded = String(data: raw, encoding: .utf8) ?? String(decoding: raw, as: UTF8.self)
         let html = injectPrintStyles(decoded)
 
-        let sourceDir = source.deletingLastPathComponent()
+        try await renderHTML(html, baseURL: source.deletingLastPathComponent(), to: dest, fm: fm)
+    }
+
+    /// v1.8.2：把已组装好的完整 HTML（如 MarkdownToHTML 输出的精排版文档）渲染为 A4 PDF。
+    /// 与 render(source:) 的区别：调用方已提供完整 HTML（含自己的 <style>），
+    /// 这里只追加"防超界兜底"样式（温和版），不覆盖正文排版。
+    /// - html:    完整 HTML 文档字符串
+    /// - baseURL: 解析相对路径图片的基准目录
+    /// - dest:    输出 PDF 路径
+    static func renderHTML(_ html: String, baseURL: URL, to dest: URL) async throws {
+        try await renderHTML(injectGuardedStyles(html), baseURL: baseURL, to: dest, fm: FileManager.default)
+    }
+
+    /// 温和版兜底样式：只防超界/裁切，不碰字体、字号、颜色、背景（保留 Markdown 自带排版）。
+    private static func injectGuardedStyles(_ html: String) -> String {
+        let css = """
+        <style id="filee-guard-css">
+        html, body { max-width: none !important; width: auto !important; }
+        body * { max-width: 100% !important; box-sizing: border-box !important; }
+        img { max-width: 100% !important; height: auto !important; }
+        pre, code { white-space: pre-wrap !important; word-break: break-word !important; }
+        p, div, li, td, th, span { overflow-wrap: break-word !important; }
+        table { max-width: 100% !important; }
+        h1, h2, h3, h4, h5, h6 { break-after: avoid; page-break-after: avoid; }
+        figure, table, pre, blockquote { break-inside: avoid; page-break-inside: avoid; }
+        </style>
+        """
+        if let range = html.range(of: "</head>", options: .caseInsensitive) {
+            var s = html
+            s.insert(contentsOf: css, at: range.lowerBound)
+            return s
+        }
+        if let range = html.range(of: "<body", options: .caseInsensitive) {
+            var s = html
+            s.insert(contentsOf: css, at: range.lowerBound)
+            return s
+        }
+        return css + html
+    }
+
+    /// 内部统一渲染流程：写临时 HTML → WKWebView 加载 → 等图片 → 分页输出 PDF。
+    private static func renderHTML(_ html: String, baseURL: URL, to dest: URL, fm: FileManager) async throws {
+        let sourceDir = baseURL
         // 写到源目录同级临时文件：相对路径图片 / 本地资源仍可加载（微信文章图片是 data URI，不受影响）。
         let tempURL = sourceDir.appendingPathComponent(".filee-print-\(UUID().uuidString).html")
         var useFile = false

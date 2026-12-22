@@ -30,6 +30,19 @@ enum DocumentConverter {
                 try await WebViewPDFRenderer.render(source: source, to: url)
                 return [url]
             }
+            // v1.8.2：Markdown → PDF 用原生解析器转成精排版 HTML，再交给 WKWebView 打印。
+            // 旧链路（parseRich 扁平化纯文本 + Core Graphics 逐字绘制）不渲染任何 MD 语法。
+            if ext == "md" || ext == "markdown" {
+                let raw = try Data(contentsOf: source)
+                let md = String(data: raw, encoding: .utf8) ?? String(decoding: raw, as: UTF8.self)
+                let html = MarkdownToHTML.convert(md, title: source.deletingPathExtension().lastPathComponent)
+                try await WebViewPDFRenderer.renderHTML(
+                    html,
+                    baseURL: source.deletingLastPathComponent(),
+                    to: url
+                )
+                return [url]
+            }
             var rich = try parseRich(source: source, ext: ext)
             if rich.isEmpty {
                 try DocumentPDFRenderer.render(text: "（未能从文档中读取到文字内容）", to: url)

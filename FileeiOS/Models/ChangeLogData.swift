@@ -14,6 +14,12 @@ enum ChangeLogData {
 
     /// 全部版本记录（新 → 旧）
     static let releases: [Release] = [
+        Release(version: "1.8.2", date: "2026-12-22", title: "Markdown 转 PDF 升级为精排版渲染", changes: [
+            "MD / Markdown 转 PDF 新增原生 Markdown 解析器，完整渲染标题、粗斜体、删除线、行内代码、代码块、引用、列表、任务列表、表格、链接与图片",
+            "改用浏览器内核 + 精排版样式输出 PDF：中文字体优化、表格斑马纹与对齐、代码块语言标签、引用块样式，排版与专业 md 转 PDF 工具一致",
+            "修复旧版 MD 转 PDF 只输出纯文本、丢失全部 Markdown 语法与版式的问题",
+            "内置 HTML 转义与链接协议白名单，防止文档中的脚本注入"
+        ]),
         Release(version: "1.8.1", date: "2026-12-22", title: "HTML 转 PDF 升级为浏览器内核渲染", changes: [
             "HTML / 微信公众号文章转 PDF 改用 iOS 原生 WKWebView 渲染，替换旧的手写解析器 + 逐字绘制方案",
             "完整支持 CSS / Flex / Grid / 字体 / 内联图片，排版与网页一致，彻底解决文字超界、样式丢失、布局错位",
@@ -123,7 +129,7 @@ enum ChangeLogData {
 
     /// 当前 App 版本（来自 Bundle 的 CFBundleShortVersionString）
     static var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.8.1"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.8.2"
     }
 
     /// 当前构建号

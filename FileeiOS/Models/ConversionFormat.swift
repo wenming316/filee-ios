@@ -63,7 +63,7 @@ enum Formats {
     /// Office / 纯文本输入（OOXML + 老式 DOC + 方正 CEB + 纯文本，可离线解析）
     static let documentInputs: Set<String> = [
         "docx", "xlsx", "pptx", "doc", "ceb", "cebx", "epub",
-        "txt", "md", "csv", "rtf", "html", "htm"
+        "txt", "md", "markdown", "csv", "rtf", "html", "htm"
     ]
 
     /// 文档目标格式（Office 互转 + PDF）
