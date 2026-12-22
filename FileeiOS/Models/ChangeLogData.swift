@@ -14,6 +14,12 @@ enum ChangeLogData {
 
     /// 全部版本记录（新 → 旧）
     static let releases: [Release] = [
+        Release(version: "1.8.1", date: "2026-12-22", title: "HTML 转 PDF 升级为浏览器内核渲染", changes: [
+            "HTML / 微信公众号文章转 PDF 改用 iOS 原生 WKWebView 渲染，替换旧的手写解析器 + 逐字绘制方案",
+            "完整支持 CSS / Flex / Grid / 字体 / 内联图片，排版与网页一致，彻底解决文字超界、样式丢失、布局错位",
+            "注入打印友好样式（A4 页面、图片限宽、长文本自动折行、图表/标题防跨页），并改用系统分页引擎自动分页",
+            "微信公众号文章（图片已内联为 Base64）自动受益，离线排版更贴近原文"
+        ]),
         Release(version: "1.8.0", date: "2026-12-20", title: "全设备界面适配：iPhone / iPad / 折叠屏", changes: [
             "改用 size class 驱动布局：iPhone 与折叠屏外屏单栏，iPad 与折叠屏内屏（半开/展开）自动双栏，不再按机型或方向写死",
             "宽屏内容限宽居中，避免 iPad / 折叠屏内屏上被拉成极宽长条；底部操作栏改用安全区容纳，单双栏均不遮挡内容",
@@ -117,7 +123,7 @@ enum ChangeLogData {
 
     /// 当前 App 版本（来自 Bundle 的 CFBundleShortVersionString）
     static var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.8.0"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.8.1"
     }
 
     /// 当前构建号

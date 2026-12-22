@@ -23,6 +23,13 @@ enum DocumentConverter {
         // 目标为 PDF：按源格式解析（含版式）-> 高保真渲染
         if targetExt == "pdf" {
             let url = uniqueURL(dir: dir, base: base, suffix: "", ext: "pdf")
+            // v1.8.1：HTML（含微信文章落盘的自包含 HTML）改用 WKWebView 原生渲染。
+            // 手写 HTMLRichParser + Core Graphics 逐字绘制对 Flex/Grid/现代 CSS 支持有限，
+            // 长文本反复超界/丢样式；WebKit 原生排版 + 注入打印 CSS 与网页/微信文章一致。
+            if ext == "html" || ext == "htm" {
+                try await WebViewPDFRenderer.render(source: source, to: url)
+                return [url]
+            }
             var rich = try parseRich(source: source, ext: ext)
             if rich.isEmpty {
                 try DocumentPDFRenderer.render(text: "（未能从文档中读取到文字内容）", to: url)
