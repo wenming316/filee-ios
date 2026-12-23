@@ -3,6 +3,16 @@ import SwiftUI
 import UniformTypeIdentifiers
 import Photos
 
+/// 微信公众号链接导入模式（v1.8.4）。
+/// - auto：默认，抓取一次 HTML 后按内容特征自动选择「图文排版」或「多图逐页」，失败自动回退另一条链路；
+/// - article：用户显式指定正文排版（原功能），不做自动切换；
+/// - imagePages：用户显式指定多图逐页合成（v1.8.3 新功能），不做自动切换。
+enum WeChatImportMode: String {
+    case auto
+    case article
+    case imagePages
+}
+
 @MainActor
 final class ConversionViewModel: ObservableObject {
     @Published var jobs: [ConversionJob] = []
@@ -54,36 +64,125 @@ final class ConversionViewModel: ObservableObject {
         }
     }
 
-    /// 抓取微信公众号文章 -> 自包含 HTML -> 加入转换队列（默认转 PDF，可再选其它目标）。
-    /// 抓取在各图片下载任务间回调进度，UI 用 fetchProgress 展示。
-    func importWeChatArticle(_ link: String) async {
+    /// 兼容旧调用：imagesOnly = true 强制多图逐页，false 走智能判别（自动模式）。
+    func importWeChatArticle(_ link: String, imagesOnly: Bool) async {
+        await importWeChatArticle(link, mode: imagesOnly ? .imagePages : .auto)
+    }
+
+    /// 抓取微信公众号文章 -> 自动判别/按指定链路 -> 加入转换队列。
+    ///
+    /// 三层防混淆机制：
+    ///   1) 自动判别：仅抓一次 HTML，按正文文字量、#js_content 容器、mmbiz 图片数与 <img> 标签数
+    ///      综合评分，决定走「图文排版」还是「多图逐页」；
+    ///   2) 自动回退：自动模式下首选链路失败时，用同一份 HTML 自动尝试另一条链路；
+    ///   3) 显式优先：用户点「微信多图转 PDF」= imagePages，点「微信文章转 PDF」= auto，
+    ///      分享进入 = auto；实际采用链路会在 toast 中明示。
+    func importWeChatArticle(_ link: String, mode: WeChatImportMode = .auto) async {
         guard !link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             toast = "请先粘贴公众号文章链接"
             return
         }
         // 双通道（App Group + 深链）可能送来同一链接，10 秒内只抓一次；
         // 但手动重试时 retryLastExternal 会清掉去重，保证可重试。
-        let key = "web:" + link
+        let key = "web:" + link + ":" + mode.rawValue
         if let last = recentlyHandled[key], Date().timeIntervalSince(last) < 10 {
             return
         }
         recentlyHandled[key] = Date()
+        let currentSettings = settings
         fetchProgress = 0
         externalFiles.updateNotice(.fetching)
         do {
-            let htmlURL = try await WeChatArticleConverter.convert(urlString: link) { [weak self] progress in
+            // 只抓一次页面，两条链路共享，避免重复请求
+            let page = try await WeChatArticleAnalyzer.fetchPage(urlString: link) { [weak self] progress in
                 Task { @MainActor in self?.fetchProgress = progress }
             }
+            let decision = WeChatArticleAnalyzer.analyze(html: page.html)
+            let primary: WeChatArticleAnalyzer.Route
+            let fallback: WeChatArticleAnalyzer.Route?
+            switch mode {
+            case .auto:
+                primary = decision.route
+                fallback = decision.route == .article ? .imagePages : .article
+            case .article:
+                primary = .article
+                fallback = nil
+            case .imagePages:
+                primary = .imagePages
+                fallback = nil
+            }
+
+            var usedRoute = primary
+            var switched = false
+            var routeNote = ""
+            if mode == .auto {
+                routeNote = "自动识别为\(primary.rawValue)（\(decision.reason)）"
+                if decision.grayZoneHint {
+                    routeNote += "；如需原图逐页排版可点「微信多图转 PDF」"
+                }
+            }
+
+            let outputURL: URL
+            do {
+                outputURL = try await performWeChatRoute(primary, page: page, settings: currentSettings)
+            } catch {
+                guard let fb = fallback else { throw error }
+                // 自动模式下首选链路失败 -> 用同一份 HTML 尝试另一条链路
+                usedRoute = fb
+                switched = true
+                outputURL = try await performWeChatRoute(fb, page: page, settings: currentSettings)
+            }
             fetchProgress = nil
-            // 作为“文档”加入队列；Formats 已识别 .html，默认目标即 PDF
-            addSources([htmlURL])
-            let title = htmlURL.deletingPathExtension().lastPathComponent
-            externalFiles.updateNotice(.imported(title: title, count: jobs.count))
-            toast = "已抓取文章并加入队列，可直接转 PDF"
+
+            if usedRoute == .imagePages {
+                let pdfFormat = Formats.target(ext: "pdf") ?? Formats.documentTargets[0]
+                let job = ConversionJob(
+                    sourceURL: outputURL, target: pdfFormat, kind: .pdf,
+                    status: .done, outputURLs: [outputURL], progress: 1
+                )
+                jobs.append(job)
+                let title = outputURL.deletingPathExtension().lastPathComponent
+                externalFiles.updateNotice(.imported(title: title, count: jobs.count))
+                let prefix = switched ? "自动切换为多图逐页：" : (mode == .auto ? routeNote + "：" : "")
+                toast = prefix + "已提取文章图片并合成 PDF：\(title)"
+            } else {
+                // 作为“文档”加入队列；Formats 已识别 .html，默认目标即 PDF
+                addSources([outputURL])
+                let title = outputURL.deletingPathExtension().lastPathComponent
+                externalFiles.updateNotice(.imported(title: title, count: jobs.count))
+                let prefix = switched ? "自动切换为图文排版：" : (mode == .auto ? routeNote + "：" : "")
+                toast = prefix + "已抓取文章并加入队列，可直接转 PDF"
+            }
         } catch {
             fetchProgress = nil
             externalFiles.updateNotice(.failed(error.localizedDescription))
-            toast = error.localizedDescription
+            var hint = error.localizedDescription
+            if mode == .imagePages {
+                hint += "（可试试「微信文章转 PDF」）"
+            } else if mode == .auto {
+                hint += "（也可点「微信多图转 PDF」强制按图片提取）"
+            }
+            toast = hint
+        }
+    }
+
+    /// 执行单条链路，返回产出文件 URL（图文 = .html，多图 = .pdf）。
+    private func performWeChatRoute(
+        _ route: WeChatArticleAnalyzer.Route,
+        page: WeChatArticleAnalyzer.Page,
+        settings: AppSettings
+    ) async throws -> URL {
+        switch route {
+        case .article:
+            return try await WeChatArticleConverter.convert(page: page) { [weak self] progress in
+                Task { @MainActor in self?.fetchProgress = progress }
+            }
+        case .imagePages:
+            return try await WeChatImagesToPDFConverter.convert(
+                page: page, settings: settings
+            ) { [weak self] progress in
+                Task { @MainActor in self?.fetchProgress = progress }
+            }
         }
     }
 

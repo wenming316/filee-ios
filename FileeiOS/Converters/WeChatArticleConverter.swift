@@ -41,29 +41,16 @@ enum WeChatArticleConverter {
     /// 抓取公众号文章并落盘为自包含 HTML 文件，返回本地 URL（交给 addSources 进入转换队列）。
     /// 目标格式由调用方决定（默认 PDF，也支持 TXT/MD/DOCX 等文档目标）。
     static func convert(urlString: String, onProgress: @escaping (Double) -> Void) async throws -> URL {
-        var trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw ConvertError.invalidURL }
-        // 允许省略协议（如 mp.weixin.qq.com/s/xxx）
-        if !trimmed.hasPrefix("http://") && !trimmed.hasPrefix("https://") {
-            trimmed = "https://" + trimmed
-        }
-        guard let pageURL = URL(string: trimmed), pageURL.host != nil else { throw ConvertError.invalidURL }
+        let page = try await WeChatArticleAnalyzer.fetchPage(urlString: urlString, onProgress: onProgress)
+        return try await convert(page: page, onProgress: onProgress)
+    }
 
-        onProgress(0.05)
-        // 1) 抓页面
-        var request = URLRequest(url: pageURL)
-        request.setValue(desktopUA, forHTTPHeaderField: "User-Agent")
-        request.setValue(referer, forHTTPHeaderField: "Referer")
-        request.timeoutInterval = 30
-        let (pageData, response) = try await URLSession.shared.data(for: request)
-        if let http = response as? HTTPURLResponse, !(200..<400).contains(http.statusCode) {
-            throw ConvertError.fetchFailed("HTTP \(http.statusCode)")
-        }
-        onProgress(0.2)
-
-        let html = decodeToString(pageData)
-        // 2) 标题 + 正文片段
-        let title = extractTitle(from: html) ?? "微信文章"
+    /// 复用已抓取的页面（自动判别器只需抓一次 HTML，两条链路共享，避免重复请求）。
+    static func convert(page: WeChatArticleAnalyzer.Page, onProgress: @escaping (Double) -> Void) async throws -> URL {
+        let html = page.html
+        let pageURL = page.url
+        let title = page.title ?? "微信文章"
+        // 2) 正文片段
         guard let contentHTML = extractContent(from: html) else {
             throw ConvertError.noContent("未识别到公众号正文（#js_content），该链接可能需要微信内打开或已失效")
         }
@@ -133,7 +120,8 @@ enum WeChatArticleConverter {
     private static func extractContent(from html: String) -> String? {
         guard let idRange = html.range(of: "id=\"js_content\"", options: .caseInsensitive)
                 ?? html.range(of: "id='js_content'", options: .caseInsensitive) else {
-            return extractTagBody(html, tag: "body")
+            // 无标准正文容器时退回 body，但必须剔除 script/style，避免把页面脚本当正文输出
+            return extractTagBody(html, tag: "body").map { stripScriptAndStyle($0) }
         }
         // 向前找到该元素起始 '<'
         var start = idRange.lowerBound
@@ -164,6 +152,17 @@ enum WeChatArticleConverter {
             pos = html.index(after: gt)
         }
         return String(html[contentStart...])
+    }
+
+    private static func stripScriptAndStyle(_ s: String) -> String {
+        var out = s
+        for p in ["<script\\b[^>]*>[\\s\\S]*?</script>", "<style\\b[^>]*>[\\s\\S]*?</style>"] {
+            if let re = try? NSRegularExpression(pattern: p, options: [.caseInsensitive]) {
+                out = re.stringByReplacingMatches(in: out, options: [],
+                    range: NSRange(location: 0, length: (out as NSString).length), withTemplate: "")
+            }
+        }
+        return out
     }
 
     private static func extractTagBody(_ html: String, tag: String) -> String? {

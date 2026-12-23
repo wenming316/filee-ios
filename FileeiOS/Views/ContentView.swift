@@ -18,6 +18,8 @@ struct ContentView: View {
     @State private var showChangeLog = false
     @State private var showWeChatInput = false
     @State private var weChatLink = ""
+    /// v1.8.3：true 时走「提取文章全部图片 -> 逐页合成 PDF」，否则走正文 HTML 排版 PDF
+    @State private var weChatImagesOnly = false
 
     private var accent: Color { Color(hex: settingsStore.settings.accentColorHex) }
     /// 宽松宽度（iPad / 折叠屏内屏 / 大屏横屏）走双栏，紧凑宽度（iPhone / 折叠屏外屏）走单栏。
@@ -60,8 +62,11 @@ struct ContentView: View {
             .sheet(isPresented: $showChangeLog) {
                 ChangeLogView().environmentObject(settingsStore)
             }
-            // 微信公众号文章转 PDF：粘贴文章链接 -> 抓取清洗 -> 加入队列
-            .alert("微信公众号文章转 PDF", isPresented: $showWeChatInput) {
+            // 微信公众号文章转 PDF：粘贴文章链接 -> 自动识别/按指定链路 -> 转换
+            // v1.8.4：「微信文章转 PDF」= 智能判别（自动区分图文与纯图片教程），
+            //          「微信多图转 PDF」= 强制多图逐页；分享进入也走智能判别。
+            .alert(weChatImagesOnly ? "微信文章多图转 PDF（强制）" : "微信公众号文章转 PDF（自动识别）",
+                   isPresented: $showWeChatInput) {
                 TextField("粘贴 mp.weixin.qq.com 文章链接", text: $weChatLink)
                     .textInputAutocapitalization(.never)
                     .keyboardType(.URL)
@@ -69,11 +74,16 @@ struct ContentView: View {
                 Button("取消", role: .cancel) { weChatLink = "" }
                 Button("抓取") {
                     let link = weChatLink
+                    let mode: WeChatImportMode = weChatImagesOnly ? .imagePages : .auto
                     weChatLink = ""
-                    Task { await vm.importWeChatArticle(link) }
+                    Task { await vm.importWeChatArticle(link, mode: mode) }
                 }
             } message: {
-                Text("将自动抓取正文与图片并转为可离线阅读的 PDF。部分仅微信内可见的文章可能抓取失败。")
+                if weChatImagesOnly {
+                    Text("强制提取文章内全部正文图片，自动去重并剔除小推广图，每张图一页合成 PDF，适合纯图片教程。")
+                } else {
+                    Text("自动识别是图文混排还是纯图片教程，选用最合适的转换方式；完成后会提示实际采用的模式。也可点「微信多图转 PDF」强制按原图逐页合成。")
+                }
             }
             // 关键：真机 iPhone 上 SwiftUI .fileImporter 的"打开"按钮会置灰、无法选中文件。
             // 改用 UIKit 原生 UIDocumentPickerViewController（DocumentPicker）稳定可用。
@@ -320,7 +330,7 @@ struct ContentView: View {
     private func phaseDetail(_ phase: ExternalFileCoordinator.NoticePhase, source: String) -> String {
         switch phase {
         case .received: return "来自「\(source)」，正在准备…"
-        case .fetching: return "正在下载正文与图片，请稍候，完成后可直接转换。"
+        case .fetching: return "正在识别文章类型并下载内容，请稍候，完成后可直接转换。"
         case .imported(let title, let count):
             return "「\(title)」已就位（队列共 \(count) 项），点下方按钮开始转换。"
         case .failed(let msg):
@@ -352,9 +362,21 @@ struct ContentView: View {
             }
 
             Button {
+                weChatImagesOnly = false
                 showWeChatInput = true
             } label: {
                 Label("微信文章转 PDF", systemImage: "message.badge.circle.fill")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(vm.fetchProgress != nil)
+
+            // v1.8.3：提取公众号文章内全部图片 -> 自动去重/滤小图 -> 逐页合成单个 PDF
+            Button {
+                weChatImagesOnly = true
+                showWeChatInput = true
+            } label: {
+                Label("微信多图转 PDF", systemImage: "photo.stack")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
