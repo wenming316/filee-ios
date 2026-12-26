@@ -705,13 +705,15 @@ enum DOCXDirectParser {
                 img.behindDoc = anchor.attr("behindDoc") == "1"
                 if let posH = anchor.child("positionH") {
                     img.relativeH = posH.attr("relativeFrom") ?? "column"
-                    img.x = posH.child("posOffset")?.text.flatMap(Double.init)
-                        .map { $0 / 12700.0 }
+                    if let offStr = posH.child("posOffset")?.text, let off = Double(offStr) {
+                        img.x = off / 12700.0
+                    }
                 }
                 if let posV = anchor.child("positionV") {
                     img.relativeV = posV.attr("relativeFrom") ?? "paragraph"
-                    img.y = posV.child("posOffset")?.text.flatMap(Double.init)
-                        .map { $0 / 12700.0 }
+                    if let offStr = posV.child("posOffset")?.text, let off = Double(offStr) {
+                        img.y = off / 12700.0
+                    }
                 }
             }
             result.append(img)
