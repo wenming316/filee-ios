@@ -43,6 +43,18 @@ enum DocumentConverter {
                 )
                 return [url]
             }
+            // v1.8.5：DOCX → PDF 改为保真直转（参照 tools/docx_to_pdf_direct.py 的
+            // LibreOffice Writer 直转策略）：直接解析 OOXML，保留样式/页边距/表格/页眉页脚/
+            // 绝对定位锚点图片，两遍排版重算 TOC/PAGEREF 页码并输出书签与内部跳转链接。
+            // 旧链路（parseRich + DocumentPDFRenderer）作为异常兜底保留。
+            if ext == "docx" {
+                do {
+                    try DOCXDirectPDFConverter.convert(source: source, to: url)
+                    return [url]
+                } catch {
+                    // 直转失败时回退到既有富文本渲染，避免转换中断
+                }
+            }
             var rich = try parseRich(source: source, ext: ext)
             if rich.isEmpty {
                 try DocumentPDFRenderer.render(text: "（未能从文档中读取到文字内容）", to: url)
