@@ -55,8 +55,8 @@ struct DRun {
     var linkAnchor: String? = nil    // 内部书签跳转（TOC / w:hyperlink w:anchor）
     var linkURL: String? = nil       // 外部 URL
     var pageRefBookmark: String? = nil // PAGEREF 域：渲染时替换为真实页码
-    var superscript: Bool = false
-    var subscript: Bool = false
+    var isSuperscript: Bool = false
+    var isSubscript: Bool = false
 }
 
 /// 段落（含段落样式、大纲级别、书签、目录项标记）
@@ -628,8 +628,8 @@ enum DOCXDirectParser {
         } else {
             run.color = st.color
         }
-        if rpr?.child("vertAlign")?.attr("val") == "superscript" { run.superscript = true }
-        if rpr?.child("vertAlign")?.attr("val") == "subscript" { run.subscript = true }
+        if rpr?.child("vertAlign")?.attr("val") == "superscript" { run.isSuperscript = true }
+        if rpr?.child("vertAlign")?.attr("val") == "subscript" { run.isSubscript = true }
         run.linkAnchor = linkAnchor
         run.linkURL = linkURL
 
