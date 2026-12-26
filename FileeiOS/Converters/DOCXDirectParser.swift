@@ -171,7 +171,10 @@ private final class XTreeBuilder: NSObject, XMLParserDelegate {
     let root = XNode(name: "#root", attrs: [:])
     private var stack: [XNode] = []
 
-    init() { stack = [root] }
+    override init() {
+        stack = [root]
+        super.init()
+    }
 
     private func local(_ s: String) -> String {
         if let i = s.firstIndex(of: ":") { return String(s[s.index(after: i)...]) }
