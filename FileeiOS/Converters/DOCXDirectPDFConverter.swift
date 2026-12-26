@@ -439,59 +439,353 @@ enum DOCXDirectPDFConverter {
 
     // MARK: - 表格绘制
 
+    // MARK: - 表格绘制（网格列宽 / gridSpan / vMerge / 富文本 / 跨页续排）
+
+    private struct TLine {
+        let text: String
+        let font: UIFont
+        let color: UIColor
+        let underline: Bool
+        let x: CGFloat          // 相对单元格左
+        let y: CGFloat          // 相对单元格顶
+        let width: CGFloat
+        let height: CGFloat
+        let align: RichAlign
+        let lineAvail: CGFloat  // 本行可用宽（用于居中/右对齐）
+    }
+
+    private struct TCellBox {
+        let row: Int
+        let colStart: Int
+        let colSpan: Int
+        let rowSpan: Int
+        let cell: DTableCell
+        let x: CGFloat          // 相对表格左
+        let y: CGFloat          // 相对表格顶
+        let w: CGFloat
+        let h: CGFloat
+        let lines: [TLine]
+    }
+
     private static func drawTable(_ table: DTable, state: LayoutState, left: CGFloat, width: CGFloat,
                                   top: CGFloat, bottom: CGFloat,
                                   ensurePage: () -> Void, beginPage: () -> Void,
                                   ctx: UIGraphicsPDFRendererContext) {
         guard !table.rows.isEmpty else { return }
-        let colCount = table.rows.map { $0.count }.max() ?? 1
-        var colWidths = Array(repeating: width / CGFloat(max(1, colCount)), count: colCount)
-        if table.columnWidths.count == colCount, table.columnWidths.allSatisfy({ $0 > 0 }) {
-            let total = table.columnWidths.reduce(0, +)
-            colWidths = table.columnWidths.map { width * CGFloat($0 / total) }
+        ensurePage()
+        let rowCount = table.rows.count
+        let colCount = max(1, table.gridCols.count)
+
+        // 1) 网格列宽：按 tblGrid 精确比例，必要时按 tblW / 内容区缩放
+        var colWidths = table.gridCols.map { CGFloat(max(0, $0)) }
+        if colWidths.count != colCount || colWidths.reduce(0, +) <= 0 {
+            colWidths = Array(repeating: width / CGFloat(colCount), count: colCount)
         }
-        var colX: [CGFloat] = [left]
+        var gridTotal = colWidths.reduce(0, +)
+        var scale: CGFloat = 1
+        if let pref = table.preferredWidth, pref > 0, pref < gridTotal {
+            scale = CGFloat(pref) / gridTotal
+        }
+        if gridTotal * scale > width && gridTotal > 0 {
+            scale = width / gridTotal
+        }
+        colWidths = colWidths.map { $0 * scale }
+        let tableW = colWidths.reduce(0, +)
+        guard tableW > 1 else { return }
+        var colX: [CGFloat] = [0]
         for w in colWidths { colX.append(colX.last! + w) }
-        colX[colCount] = left + width
 
-        let pad = CGFloat(max(2, table.cellMargin))
-        let cellFont = UIFont.systemFont(ofSize: 10.5)
-        let lineH = cellFont.lineHeight + 2
+        // 表格水平定位（tblInd / jc）
+        var tableX = left + CGFloat(table.indent)
+        if table.align == .center { tableX = left + max(0, (width - tableW) / 2) }
+        else if table.align == .right { tableX = left + max(0, width - tableW) }
+        else if tableX + tableW > left + width { tableX = left }
+        tableX = max(left, tableX)
 
-        for row in table.rows {
-            let heights = row.indices.map { c -> CGFloat in
-                let text = c < row.count ? row[c].paragraphs.map { $0.text }.joined(separator: " ") : ""
-                let w = max(8, colWidths[c] - pad * 2)
-                return CGFloat(max(1, wrapSimple(text, font: cellFont, maxWidth: w).count)) * lineH
+        // 2) 行网格映射（用于 vMerge 跨行判定）
+        func gridMap(_ row: DTableRow) -> [Int: String] {
+            var m: [Int: String] = [:]
+            var c = max(0, row.gridBefore)
+            for cell in row.cells {
+                let span = max(1, cell.gridSpan)
+                for k in 0..<span where c + k < colCount { m[c + k] = cell.vMerge ?? "" }
+                c += span
             }
-            let rowH = (heights.max() ?? lineH) + pad * 2
-            if state.y + rowH > bottom && state.y > top { beginPage() }
-            ensurePage()
-
-            for c in 0..<colCount {
-                guard c < row.count else { continue }
-                let cell = row[c]
-                let rect = CGRect(x: colX[c], y: state.y, width: colWidths[c], height: rowH)
-                if let bg = cell.background {
-                    ctx.cgContext.setFillColor(uiColor(bg).cgColor)
-                    ctx.cgContext.fill(rect)
-                }
-                if table.hasBorders {
-                    UIColor.gray.setStroke()
-                    let path = UIBezierPath(rect: rect)
-                    path.lineWidth = 0.6
-                    path.stroke()
-                }
-                let text = cell.paragraphs.map { $0.text }.joined(separator: " ")
-                let lines = wrapSimple(text, font: cellFont, maxWidth: max(8, colWidths[c] - pad * 2))
-                for (i, line) in lines.enumerated() {
-                    (line as NSString).draw(at: CGPoint(x: rect.minX + pad, y: rect.minY + pad + CGFloat(i) * lineH),
-                                            withAttributes: [.font: cellFont, .foregroundColor: UIColor.black])
-                }
-            }
-            state.y += rowH
+            return m
         }
-        state.y += 6
+        let rowMaps = table.rows.map { gridMap($0) }
+
+        // 3) 单元格放置（gridBefore / gridSpan / vMerge）
+        struct Placement {
+            let row: Int
+            let colStart: Int
+            let colSpan: Int
+            let rowSpan: Int
+            let cell: DTableCell
+        }
+        var placements: [Placement] = []
+        for (r, row) in table.rows.enumerated() {
+            var c = max(0, row.gridBefore)
+            for cell in row.cells {
+                let span = max(1, min(cell.gridSpan, max(1, colCount - c)))
+                var rowSpan = 1
+                if cell.vMerge == "restart" {
+                    var k = r + 1
+                    while k < rowCount && rowMaps[k][c] == "continue" { k += 1 }
+                    rowSpan = max(1, k - r)
+                }
+                if c < colCount {
+                    placements.append(Placement(row: r, colStart: c, colSpan: span,
+                                                rowSpan: rowSpan, cell: cell))
+                }
+                c += span
+            }
+        }
+
+        // 4) 单元格文本折行与高度测量
+        func layoutCell(_ cell: DTableCell, cellW: CGFloat) -> (lines: [TLine], neededH: CGFloat) {
+            let m = cell.margins ?? table.cellMargins
+            let availW = max(8, cellW - CGFloat(m.left + m.right))
+            var lines: [TLine] = []
+            var y: CGFloat = 0
+
+            func cellFont(_ r: DRun, _ base: CGFloat) -> UIFont {
+                let size = CGFloat(r.fontSize ?? base)
+                let bold = r.bold
+                let italic = r.italic
+                if let name = r.fontName, let f = UIFont(name: name, size: size) {
+                    if bold && italic,
+                       let d = f.fontDescriptor.withSymbolicTraits([.traitBold, .traitItalic]) {
+                        return UIFont(descriptor: d, size: size)
+                    }
+                    if bold, let d = f.fontDescriptor.withSymbolicTraits(.traitBold) {
+                        return UIFont(descriptor: d, size: size)
+                    }
+                    return f
+                }
+                if bold && italic {
+                    let baseDesc = UIFont.systemFont(ofSize: size).fontDescriptor
+                    let d = baseDesc.withSymbolicTraits([.traitBold, .traitItalic]) ?? baseDesc
+                    return UIFont(descriptor: d, size: size)
+                }
+                if bold { return UIFont.boldSystemFont(ofSize: size) }
+                if italic { return UIFont.italicSystemFont(ofSize: size) }
+                return UIFont.systemFont(ofSize: size)
+            }
+
+            for para in cell.paragraphs {
+                let base = CGFloat(para.runs.first?.fontSize ?? para.fontSize ?? 10.5)
+                if para.spaceBefore > 0 { y += CGFloat(para.spaceBefore) }
+                let indent = CGFloat(para.indentLeft + para.firstLineIndent)
+                let lineAvail = max(8, availW - indent)
+                let safety: CGFloat = max(1.5, base * 0.1)
+                let skipIndent = max(0, para.indentLeft + para.firstLineIndent)
+
+                var curText = ""
+                var curRun = DRun()
+                var curW: CGFloat = 0
+                var maxLineH: CGFloat = base * 1.35
+                var isFirstLine = true
+
+                func flushLine() {
+                    guard !curText.isEmpty else { return }
+                    let f = cellFont(curRun, base)
+                    let lh = f.lineHeight + 1.5
+                    maxLineH = max(maxLineH, lh)
+                    lines.append(TLine(
+                        text: curText, font: f,
+                        color: curRun.color.map(uiColor) ?? UIColor.black,
+                        underline: curRun.underline || curRun.linkAnchor != nil || curRun.linkURL != nil,
+                        x: CGFloat(isFirstLine ? skipIndent : para.indentLeft),
+                        y: y, width: curW, height: lh,
+                        align: para.align, lineAvail: lineAvail
+                    ))
+                    y += lh
+                    curText = ""; curW = 0
+                    isFirstLine = false
+                }
+
+                for run in para.runs {
+                    for ch in run.text {
+                        if ch == "\n" { flushLine(); y += 2; continue }
+                        let chStr = String(ch)
+                        let f = cellFont(run, base)
+                        let chW = (chStr as NSString).size(withAttributes: [.font: f]).width
+                        if chW <= 0 { continue }
+                        if curW + chW > lineAvail - safety && !curText.isEmpty {
+                            flushLine()
+                        }
+                        if curText.isEmpty { curRun = run }
+                        curText += chStr
+                        curW += chW
+                    }
+                }
+                flushLine()
+                if para.spaceAfter > 0 { y += CGFloat(para.spaceAfter) }
+            }
+            return (lines, y + CGFloat(m.top + m.bottom))
+        }
+
+        // 5) 行高：trHeight + 单元格测量高度（跨行单元格均摊到所跨各行）
+        var rowHeights = Array(repeating: CGFloat(0), count: rowCount)
+        for (r, row) in table.rows.enumerated() {
+            if let h = row.height {
+                rowHeights[r] = row.heightRule == "exact" ? CGFloat(h) : max(rowHeights[r], CGFloat(h))
+            }
+        }
+        for p in placements {
+            if p.cell.vMerge == "continue" { continue }
+            let x0 = colX[p.colStart]
+            let w = colX[p.colStart + p.colSpan] - x0
+            let measured = layoutCell(p.cell, cellW: w).neededH
+            let perRow = measured / CGFloat(p.rowSpan)
+            for k in p.row..<min(rowCount, p.row + p.rowSpan) {
+                rowHeights[k] = max(rowHeights[k], perRow)
+            }
+        }
+        var rowTops: [CGFloat] = [0]
+        for h in rowHeights { rowTops.append(rowTops.last! + h) }
+        let totalH = rowTops.last!
+
+        // 6) 构建单元格盒（含 vAlign 偏移）
+        var boxes: [TCellBox] = []
+        for p in placements {
+            if p.cell.vMerge == "continue" { continue }
+            let x = colX[p.colStart]
+            let w = colX[p.colStart + p.colSpan] - x
+            let y = rowTops[p.row]
+            let h = rowTops[min(rowCount, p.row + p.rowSpan)] - y
+            let m = p.cell.margins ?? table.cellMargins
+            let (rawLines, _) = layoutCell(p.cell, cellW: w)
+            let contentH = (rawLines.last.map { $0.y + $0.height } ?? 0)
+            var vOffset: CGFloat = 0
+            let innerH = max(0, h - CGFloat(m.top + m.bottom))
+            if p.cell.vAlign == "center" { vOffset = max(0, (innerH - contentH) / 2) }
+            else if p.cell.vAlign == "bottom" { vOffset = max(0, innerH - contentH) }
+            let baseY = CGFloat(m.top) + vOffset
+            let shifted = rawLines.map { ln in
+                TLine(text: ln.text, font: ln.font, color: ln.color, underline: ln.underline,
+                      x: ln.x + CGFloat(m.left), y: ln.y + baseY, width: ln.width,
+                      height: ln.height, align: ln.align, lineAvail: ln.lineAvail)
+            }
+            boxes.append(TCellBox(row: p.row, colStart: p.colStart, colSpan: p.colSpan,
+                                  rowSpan: p.rowSpan, cell: p.cell,
+                                  x: x, y: y, w: w, h: h, lines: shifted))
+        }
+
+        // 7) 切片：行边界 + 文本行边界，每片高度不超过单页可用高度
+        let pageAvail = max(40, bottom - top)
+        var cuts: [CGFloat] = rowTops
+        cuts.append(totalH)
+        for box in boxes {
+            for ln in box.lines {
+                cuts.append(box.y + ln.y + ln.height)
+            }
+        }
+        let sortedCuts = Array(Set(cuts.map { round($0 * 100) / 100 })).sorted()
+        var slices: [(y: CGFloat, h: CGFloat)] = []
+        var cur = sortedCuts.first ?? 0
+        while cur < totalH - 0.01 {
+            var next = cur
+            for c in sortedCuts where c > cur + 0.5 && c - cur <= pageAvail { next = c }
+            if next <= cur + 0.5 { next = min(cur + pageAvail, totalH) }
+            slices.append((cur, next - cur))
+            cur = next
+        }
+        if slices.isEmpty { slices.append((0, totalH)) }
+
+        // 8) 边框查询（单元格 tcBorders 优先，其次表格边框 + 内外边判定）
+        func borderFor(_ box: TCellBox, side: String) -> DTableBorder {
+            if let cb = box.cell.borders {
+                switch side {
+                case "top": if cb.top.on { return cb.top }
+                case "left": if cb.left.on { return cb.left }
+                case "bottom": if cb.bottom.on { return cb.bottom }
+                case "right": if cb.right.on { return cb.right }
+                default: break
+                }
+            }
+            let isTop = box.y <= 0.1
+            let isBottom = abs(box.y + box.h - totalH) <= 0.1
+            let isLeft = box.x <= 0.1
+            let isRight = abs(box.x + box.w - tableW) <= 0.1
+            switch side {
+            case "top": return isTop ? table.borders.top : table.borders.insideH
+            case "bottom": return isBottom ? table.borders.bottom : table.borders.insideH
+            case "left": return isLeft ? table.borders.left : table.borders.insideV
+            case "right": return isRight ? table.borders.right : table.borders.insideV
+            default: return DTableBorder()
+            }
+        }
+
+        func strokeBorder(_ b: DTableBorder, x1: CGFloat, y1: CGFloat, x2: CGFloat, y2: CGFloat) {
+            guard b.on else { return }
+            let path = UIBezierPath()
+            path.lineWidth = b.width
+            path.move(to: CGPoint(x: x1, y: y1))
+            path.addLine(to: CGPoint(x: x2, y: y2))
+            (b.color.map(uiColor) ?? UIColor.black).setStroke()
+            path.stroke()
+        }
+
+        // 9) 逐片绘制并跨页
+        var sliceStartY: CGFloat = slices[0].y
+        for slice in slices {
+            let pageY = top + (slice.y - sliceStartY)
+            if pageY + slice.h > bottom && pageY > top + 0.5 {
+                beginPage()
+                sliceStartY = slice.y
+            }
+            let py = top + (slice.y - sliceStartY)
+            let sTop = slice.y
+            let sBottom = slice.y + slice.h
+
+            for box in boxes {
+                // 与当前切片相交的部分
+                let interTop = max(box.y, sTop)
+                let interBottom = min(box.y + box.h, sBottom)
+                guard interBottom > interTop + 0.01 else { continue }
+                let bx = tableX + box.x
+                let by = py + (interTop - sTop)
+                let bh = interBottom - interTop
+
+                // 底纹
+                if let bg = box.cell.background {
+                    ctx.cgContext.setFillColor(uiColor(bg).cgColor)
+                    ctx.cgContext.fill(CGRect(x: bx, y: by, width: box.w, height: bh))
+                }
+                // 边框（按切片裁剪）
+                let bTop = borderFor(box, side: "top")
+                let bBottom = borderFor(box, side: "bottom")
+                let bLeft = borderFor(box, side: "left")
+                let bRight = borderFor(box, side: "right")
+                if abs(box.y - sTop) <= 0.5 || (box.y >= sTop && box.y <= sBottom) {
+                    strokeBorder(bTop, x1: bx, y1: py + (box.y - sTop), x2: bx + box.w, y2: py + (box.y - sTop))
+                }
+                if abs(box.y + box.h - sBottom) <= 0.5 || (box.y + box.h >= sTop && box.y + box.h <= sBottom) {
+                    strokeBorder(bBottom, x1: bx, y1: py + (box.y + box.h - sTop),
+                                 x2: bx + box.w, y2: py + (box.y + box.h - sTop))
+                }
+                strokeBorder(bLeft, x1: bx, y1: by, x2: bx, y2: by + bh)
+                strokeBorder(bRight, x1: bx + box.w, y1: by, x2: bx + box.w, y2: by + bh)
+
+                // 文本行
+                for ln in box.lines {
+                    let ly = box.y + ln.y
+                    guard ly >= sTop - 0.01, ly + ln.height <= sBottom + 0.5 else { continue }
+                    var lx = bx + ln.x
+                    let avail = max(8, ln.lineAvail - ln.x)
+                    if ln.align == .center { lx = bx + ln.x + max(0, (avail - ln.width) / 2) }
+                    else if ln.align == .right { lx = bx + ln.x + max(0, avail - ln.width) }
+                    var attrs: [NSAttributedString.Key: Any] = [.font: ln.font, .foregroundColor: ln.color]
+                    if ln.underline { attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+                    (ln.text as NSString).draw(at: CGPoint(x: lx, y: py + (ly - sTop)),
+                                               withAttributes: attrs)
+                }
+            }
+        }
+        let last = slices.last!
+        state.y = top + (last.y + last.h - sliceStartY) + 6
     }
 
     private static func wrapSimple(_ text: String, font: UIFont, maxWidth: CGFloat) -> [String] {

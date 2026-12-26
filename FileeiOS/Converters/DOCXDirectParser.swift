@@ -86,20 +86,67 @@ struct DParagraph {
     var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 }
 
+/// 单条表格边框（对应 w:top / w:left / w:insideH 等）
+struct DTableBorder {
+    var on: Bool = false
+    var width: Double = 0.5     // pt，Word sz 单位 1/8 pt
+    var color: RichColor? = nil
+}
+
+/// 六向表格边框
+struct DTableBorders {
+    var top = DTableBorder()
+    var left = DTableBorder()
+    var bottom = DTableBorder()
+    var right = DTableBorder()
+    var insideH = DTableBorder()
+    var insideV = DTableBorder()
+
+    var anyOn: Bool {
+        top.on || left.on || bottom.on || right.on || insideH.on || insideV.on
+    }
+}
+
+/// 单元格内边距（twips -> pt）
+struct DCellMargins {
+    var top: Double = 0
+    var left: Double = 5.4
+    var bottom: Double = 0
+    var right: Double = 5.4
+}
+
 /// 表格单元格
 struct DTableCell {
     var paragraphs: [DParagraph] = []
-    var width: Double? = nil
+    var width: Double? = nil          // tcW (pt)
+    var gridSpan: Int = 1             // 横向合并网格列数
+    var vMerge: String? = nil         // "restart" / "continue"（纵向合并）
     var background: RichColor? = nil
-    var borderFlags: [Bool] = [true, true, true, true] // top,left,bottom,right
+    var borders: DTableBorders? = nil // tcBorders 覆盖（仅四边）
+    var margins: DCellMargins? = nil  // tcMar 覆盖
+    var vAlign: String = "top"        // top / center / bottom
+}
+
+/// 表格行
+struct DTableRow {
+    var cells: [DTableCell] = []
+    var gridBefore: Int = 0           // 行首跳过的网格列数
+    var gridAfter: Int = 0            // 行尾跳过的网格列数
+    var height: Double? = nil         // trHeight (pt)
+    var heightRule: String = "atLeast" // atLeast / exact / auto
+    var isHeader: Bool = false
 }
 
 /// 表格
 struct DTable {
-    var rows: [[DTableCell]] = []
-    var columnWidths: [Double] = []
-    var hasBorders: Bool = true
-    var cellMargin: Double = 4
+    var gridCols: [Double] = []       // tblGrid 各列宽 (pt)
+    var rows: [DTableRow] = []
+    var borders = DTableBorders()
+    var cellMargins = DCellMargins()
+    var indent: Double = 0            // tblInd (pt)
+    var align: RichAlign = .left      // tblPr/jc
+    var preferredWidth: Double? = nil // tblW (pt)
+    var layoutFixed: Bool = true
 }
 
 /// 图片：inline 为流式，anchor 为绝对定位（相对页面/页边距）
@@ -285,12 +332,19 @@ enum DOCXDirectParser {
             doc.page = parsePageSetup(sect, base: doc.page)
         }
 
+        var tableStyles: [String: XNode] = [:]
+        if let stylesData = entries["word/styles.xml"], let tree = parseXML(stylesData) {
+            for st in tree.children("style") where st.attr("type") == "table" {
+                if let sid = st.attr("styleId") { tableStyles[sid] = st }
+            }
+        }
         let ctx = ParseContext(
             media: entries,
             relPaths: relPaths,
             styles: doc.styles,
             docDefaults: doc.docDefaults,
-            hyperlinks: doc.hyperlinks
+            hyperlinks: doc.hyperlinks,
+            tableStyles: tableStyles
         )
         // 末尾的 sectPr 只是页面设置，不是分节符，避免多出空白页
         var bodyNodes = body.children
@@ -480,7 +534,7 @@ enum DOCXDirectParser {
             }
         }
         let ctx = ParseContext(media: entries, relPaths: relPaths, styles: [:],
-                               docDefaults: DStyle(), hyperlinks: [:])
+                               docDefaults: DStyle(), hyperlinks: [:], tableStyles: [:])
         for key in keys {
             guard let tree = entries[key].flatMap(parseXML) else { continue }
             // 页眉/页脚 XML 的文档根就是 w:hdr / w:ftr 本身
@@ -502,6 +556,7 @@ enum DOCXDirectParser {
         let styles: [String: DStyle]
         let docDefaults: DStyle
         let hyperlinks: [String: String]
+        let tableStyles: [String: XNode]
     }
 
     private static func parseBlocks(_ nodes: [XNode], ctx: ParseContext) -> [DBlock] {
@@ -750,29 +805,107 @@ enum DOCXDirectParser {
 
     // MARK: - 表格
 
+    // MARK: - 表格（网格列宽 / gridSpan / vMerge / 边框 / 单元格边距）
+
+    private static func twips(_ s: String?) -> Double? {
+        s.flatMap(Double.init).map { $0 / 20.0 }
+    }
+
+    private static func parseBorder(_ node: XNode?) -> DTableBorder {
+        guard let node = node else { return DTableBorder() }
+        let val = node.attr("val") ?? "single"
+        if val == "nil" || val == "none" { return DTableBorder() }
+        let sz = node.attr("sz").flatMap(Double.init) ?? 4
+        return DTableBorder(
+            on: true,
+            width: max(0.25, min(6, sz / 8.0)),
+            color: node.attr("color").flatMap { RichColor(hex: $0) }
+        )
+    }
+
+    private static func parseBorders(_ node: XNode?) -> DTableBorders {
+        guard let node = node else { return DTableBorders() }
+        var b = DTableBorders()
+        b.top = parseBorder(node.child("top"))
+        b.left = parseBorder(node.child("left"))
+        b.bottom = parseBorder(node.child("bottom"))
+        b.right = parseBorder(node.child("right"))
+        b.insideH = parseBorder(node.child("insideH"))
+        b.insideV = parseBorder(node.child("insideV"))
+        return b
+    }
+
+    private static func parseCellMargins(_ node: XNode?) -> DCellMargins? {
+        guard let node = node else { return nil }
+        var m = DCellMargins()
+        var touched = false
+        if let v = twips(node.child("top")?.attr("w")) { m.top = v; touched = true }
+        if let v = twips(node.child("left")?.attr("w")) { m.left = v; touched = true }
+        if let v = twips(node.child("bottom")?.attr("w")) { m.bottom = v; touched = true }
+        if let v = twips(node.child("right")?.attr("w")) { m.right = v; touched = true }
+        return touched ? m : nil
+    }
+
     private static func parseTable(_ tbl: XNode, ctx: ParseContext) -> DTable? {
         var table = DTable()
-        for gc in tbl.first("tblGrid")?.children("gridCol") ?? [] {
-            table.columnWidths.append(gc.attr("w").flatMap(Double.init).map { $0 / 20.0 } ?? 0)
-        }
-        if let mar = tbl.first("tblPr", "tblCellMar") {
-            func cellMar(_ side: String) -> Double? {
-                mar.child(side)?.attr("w").flatMap(Double.init).map { $0 / 20.0 }
+        let tblPr = tbl.child("tblPr")
+
+        // 表格级属性
+        if let pr = tblPr {
+            if let w = twips(pr.child("tblW")?.attr("w")), w > 0 { table.preferredWidth = w }
+            if let ind = twips(pr.child("tblInd")?.attr("w")) { table.indent = ind }
+            if let jc = pr.child("jc")?.attr("val") {
+                switch jc {
+                case "center": table.align = .center
+                case "right", "end": table.align = .right
+                default: table.align = .left
+                }
             }
-            table.cellMargin = cellMar("left") ?? cellMar("right") ?? 4
+            if pr.child("tblLayout")?.attr("type") == "autofit" { table.layoutFixed = false }
+            table.borders = parseBorders(pr.child("tblBorders"))
+            if let m = parseCellMargins(pr.child("tblCellMar")) { table.cellMargins = m }
+            // 若表格未显式定义边框，尝试从 tblStyle 引用的样式表继承
+            if !table.borders.anyOn, let styleID = pr.child("tblStyle")?.attr("val"),
+               let styleNode = ctx.tableStyles[styleID],
+               let stylePr = styleNode.child("tblPr") {
+                let inherited = parseBorders(stylePr.child("tblBorders"))
+                if inherited.anyOn { table.borders = inherited }
+                if let m = parseCellMargins(stylePr.child("tblCellMar")) { table.cellMargins = m }
+            }
         }
-        if let borders = tbl.first("tblPr", "tblBorders") {
-            table.hasBorders = borders.children.contains { $0.attr("val") != "nil" && $0.attr("val") != "none" }
+
+        // 网格列宽（tblGrid）
+        for gc in tbl.first("tblGrid")?.children("gridCol") ?? [] {
+            table.gridCols.append(twips(gc.attr("w")) ?? 0)
         }
+
+        // 行
         for tr in tbl.children("tr") {
-            var row: [DTableCell] = []
+            var row = DTableRow()
+            if let trPr = tr.child("trPr") {
+                row.gridBefore = trPr.child("gridBefore")?.attr("val").flatMap(Int.init) ?? 0
+                row.gridAfter = trPr.child("gridAfter")?.attr("val").flatMap(Int.init) ?? 0
+                row.height = twips(trPr.child("trHeight")?.attr("val"))
+                row.heightRule = trPr.child("trHeight")?.attr("hRule") ?? "atLeast"
+                row.isHeader = trPr.child("tblHeader") != nil
+            }
             for tc in tr.children("tc") {
                 var cell = DTableCell()
-                if let shd = tc.first("tcPr", "shd")?.attr("fill"), let c = RichColor(hex: shd) {
-                    cell.background = c
-                }
-                if let tcW = tc.first("tcPr", "tcW")?.attr("w").flatMap(Double.init) {
-                    cell.width = tcW / 20.0
+                let tcPr = tc.child("tcPr")
+                if let pr = tcPr {
+                    if let shd = pr.child("shd")?.attr("fill"), let c = RichColor(hex: shd) {
+                        // "auto" / 透明底色不绘制
+                        if shd.lowercased() != "auto" { cell.background = c }
+                    }
+                    cell.width = twips(pr.child("tcW")?.attr("w"))
+                    cell.gridSpan = max(1, pr.child("gridSpan")?.attr("val").flatMap(Int.init) ?? 1)
+                    if let vm = pr.child("vMerge") {
+                        cell.vMerge = vm.attr("val") ?? "continue"
+                    }
+                    cell.vAlign = pr.child("vAlign")?.attr("val") ?? "top"
+                    let cellBorders = parseBorders(pr.child("tcBorders"))
+                    if cellBorders.anyOn { cell.borders = cellBorders }
+                    cell.margins = parseCellMargins(pr.child("tcMar"))
                 }
                 var cellBlocks: [DBlock] = []
                 for child in tc.children where child.name == "p" {
@@ -782,9 +915,9 @@ enum DOCXDirectParser {
                     if case .paragraph(let p) = $0 { return p }
                     return nil
                 }
-                row.append(cell)
+                row.cells.append(cell)
             }
-            if !row.isEmpty { table.rows.append(row) }
+            if !row.cells.isEmpty { table.rows.append(row) }
         }
         return table.rows.isEmpty ? nil : table
     }

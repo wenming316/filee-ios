@@ -14,6 +14,12 @@ enum ChangeLogData {
 
     /// 全部版本记录（新 → 旧）
     static let releases: [Release] = [
+        Release(version: "1.8.7", date: "2026-12-27", title: "重构 DOCX 表格保真渲染", changes: [
+            "按 tblGrid 网格列宽精确还原表格，修复此前所有列等宽导致窄列文字竖排与页面裁切的问题",
+            "完整支持 gridSpan 横向合并、vMerge 纵向合并、gridBefore/gridAfter 行偏移、单元格边距与垂直对齐",
+            "支持 tblBorders/tcBorders 六向边框与 tblStyle 边框继承，无边框表格不再误画框线",
+            "单元格内按原段落与文字样式（字体/字号/粗斜体/颜色/对齐/行距）排版，超长表格按行切片跨页续排，内容不再丢失"
+        ]),
         Release(version: "1.8.6", date: "2026-12-27", title: "修复 DOCX 转 PDF 仅输出空白页", changes: [
             "修复 OOXML 轻量 XML 树构建器根节点未入栈的问题：此前 parseXML 恒返回空节点，导致所有 DOCX 解析不出正文而只输出 1 页空白 PDF",
             "parseXML 现返回真实 XML 根元素（w:document / w:styles / Relationships / w:hdr 等），rels、样式表、页面设置、正文块与页眉页脚均可正确读取",
