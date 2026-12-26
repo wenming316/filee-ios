@@ -14,6 +14,11 @@ enum ChangeLogData {
 
     /// 全部版本记录（新 → 旧）
     static let releases: [Release] = [
+        Release(version: "1.8.6", date: "2026-12-27", title: "修复 DOCX 转 PDF 仅输出空白页", changes: [
+            "修复 OOXML 轻量 XML 树构建器根节点未入栈的问题：此前 parseXML 恒返回空节点，导致所有 DOCX 解析不出正文而只输出 1 页空白 PDF",
+            "parseXML 现返回真实 XML 根元素（w:document / w:styles / Relationships / w:hdr 等），rels、样式表、页面设置、正文块与页眉页脚均可正确读取",
+            "直转解析结果为空时主动抛错并回退旧链路，杜绝再次生成空白 PDF"
+        ]),
         Release(version: "1.8.5", date: "2026-12-27", title: "DOCX 转 PDF 升级为保真直转引擎", changes: [
             "结合可执行脚本 tools/docx_to_pdf_direct.py 的 LibreOffice Writer 直转策略，新增原生 DOCX 保真直转引擎，不经 HTML 重排，直接解析 OOXML 二进制",
             "完整保留 sectPr 纸张与页边距、styles.xml 样式继承、字体/字号/粗斜体/颜色、对齐/缩进/行距、表格、页眉页脚与绝对定位锚点图片（修复逐页图片版 DOCX 被缩放、错位）",

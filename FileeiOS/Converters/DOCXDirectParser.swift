@@ -171,6 +171,8 @@ private final class XTreeBuilder: NSObject, XMLParserDelegate {
     let root = XNode(name: "#root", attrs: [:])
     private var stack: [XNode] = []
 
+    init() { stack = [root] }
+
     private func local(_ s: String) -> String {
         if let i = s.firstIndex(of: ":") { return String(s[s.index(after: i)...]) }
         return s
@@ -201,7 +203,9 @@ private func parseXML(_ data: Data) -> XNode? {
     let parser = XMLParser(data: data)
     parser.delegate = builder
     _ = parser.parse()
-    return builder.root
+    // 返回真实 XML 根元素（如 w:document / w:styles / Relationships），
+    // 而非虚拟 #root 容器，调用方才能用 child("body") / children("style") 直接取子节点。
+    return builder.root.children.first
 }
 
 // MARK: - DOCX 直转解析器
@@ -475,7 +479,11 @@ enum DOCXDirectParser {
         let ctx = ParseContext(media: entries, relPaths: relPaths, styles: [:],
                                docDefaults: DStyle(), hyperlinks: [:])
         for key in keys {
-            guard let tree = entries[key].flatMap(parseXML), let body = tree.child("hdr") ?? tree.child("ftr") else { continue }
+            guard let tree = entries[key].flatMap(parseXML) else { continue }
+            // 页眉/页脚 XML 的文档根就是 w:hdr / w:ftr 本身
+            let body = (tree.name == "hdr" || tree.name == "ftr")
+                ? tree : (tree.child("hdr") ?? tree.child("ftr"))
+            guard let body = body else { continue }
             let blocks = parseBlocks(body.children, ctx: ctx)
             if key == evenPath { target.even = blocks }
             else if key == firstPath { target.first = blocks }

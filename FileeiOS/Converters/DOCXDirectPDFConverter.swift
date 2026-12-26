@@ -41,6 +41,10 @@ enum DOCXDirectPDFConverter {
 
     static func convert(source: URL, to dest: URL) throws {
         let doc = try DOCXDirectParser.parse(file: source)
+        // 解析不到任何有效内容时不要输出空白 PDF，交给上层回退旧链路
+        guard !doc.blocks.isEmpty else {
+            throw ConvertError.readFailed(source.lastPathComponent)
+        }
         // 第一遍：只收集书签/标题位置与总页数（用于重算 TOC/PAGEREF）
         let pass1 = render(doc: doc, knownBookmarks: [:], knownPageCount: nil)
         // 第二遍：用真实页码替换目录占位、写入书签与内部链接
