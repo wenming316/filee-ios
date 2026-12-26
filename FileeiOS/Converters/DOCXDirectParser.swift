@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import ZIPFoundation
 
 // MARK: - DOCX 保真直转中间模型
 //
@@ -382,9 +383,9 @@ enum DOCXDirectParser {
         if let ind = ppr.child("ind") {
             s.indentLeft = ind.attr("left").flatMap(Double.init).map { $0 / 20.0 }
             if let fl = ind.attr("firstLine") {
-                s.firstLineIndent = Double(fl) / 20.0
+                s.firstLineIndent = Double(fl).map { $0 / 20.0 }
             } else if let hang = ind.attr("hanging") {
-                s.firstLineIndent = -Double(hang) / 20.0
+                s.firstLineIndent = Double(hang).map { -$0 / 20.0 }
             }
         }
         if let sp = ppr.child("spacing") {
@@ -516,7 +517,7 @@ enum DOCXDirectParser {
         let styleID = ppr?.child("pStyle")?.attr("val")
         para.styleID = styleID
         let st = resolveStyle(styleID, styles: ctx.styles, defaults: ctx.docDefaults)
-        para.align = st.align
+        para.align = st.align ?? .left
         para.indentLeft = st.indentLeft ?? 0
         para.firstLineIndent = st.firstLineIndent ?? 0
         para.spaceBefore = st.spaceBefore ?? 0
@@ -704,12 +705,12 @@ enum DOCXDirectParser {
                 img.behindDoc = anchor.attr("behindDoc") == "1"
                 if let posH = anchor.child("positionH") {
                     img.relativeH = posH.attr("relativeFrom") ?? "column"
-                    img.x = posH.child("posOffset").flatMap { $0.text.flatMap(Double.init) }
+                    img.x = posH.child("posOffset")?.text.flatMap(Double.init)
                         .map { $0 / 12700.0 }
                 }
                 if let posV = anchor.child("positionV") {
                     img.relativeV = posV.attr("relativeFrom") ?? "paragraph"
-                    img.y = posV.child("posOffset").flatMap { $0.text.flatMap(Double.init) }
+                    img.y = posV.child("posOffset")?.text.flatMap(Double.init)
                         .map { $0 / 12700.0 }
                 }
             }

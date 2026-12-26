@@ -109,8 +109,8 @@ enum DOCXDirectPDFConverter {
                         // 若当前页已有内容则另起一页，然后按页面绝对坐标绘制。
                         ensurePage(context)
                         if state.pageHasContent { beginPage(context) }
-                        let x = img.x.map(CGFloat.init) ?? 0
-                        let py = img.y.map(CGFloat.init) ?? 0
+                        let x = img.x.map { CGFloat($0) } ?? 0
+                        let py = img.y.map { CGFloat($0) } ?? 0
                         uiImage.draw(in: CGRect(x: x, y: py, width: w, height: h))
                         state.pageHasContent = true
                     } else {
@@ -250,10 +250,14 @@ enum DOCXDirectPDFConverter {
                 if italic { result = UIFont(descriptor: result.fontDescriptor.withSymbolicTraits([.traitBold, .traitItalic]) ?? result.fontDescriptor, size: CGFloat(size)) }
                 return result
             }
-            if bold && italic { return UIFont.boldItalicSystemFont(ofSize: CGFloat(size)) }
+            let base = UIFont.systemFont(ofSize: CGFloat(size))
+            if bold && italic {
+                let desc = base.fontDescriptor.withSymbolicTraits([.traitBold, .traitItalic]) ?? base.fontDescriptor
+                return UIFont(descriptor: desc, size: CGFloat(size))
+            }
             if bold { return UIFont.boldSystemFont(ofSize: CGFloat(size)) }
             if italic { return UIFont.italicSystemFont(ofSize: CGFloat(size)) }
-            return UIFont.systemFont(ofSize: CGFloat(size))
+            return base
         }
 
         func runText(_ run: DRun) -> String {
@@ -520,8 +524,10 @@ enum DOCXDirectPDFConverter {
                                  outlines: [OutlineSpec]) -> Data {
         guard let pdf = PDFDocument(data: pdfData) else { return pdfData }
 
-        // PDF 大纲书签（层级结构）
-        if let root = pdf.outline {
+        // PDF 大纲书签（层级结构）：iOS 上通过 outlineRoot 挂接并随 dataRepresentation 写回
+        if !outlines.isEmpty {
+            let root = PDFOutline()
+            pdf.outlineRoot = root
             var stack: [(level: Int, node: PDFOutline)] = [(0, root)]
             for item in outlines {
                 let node = PDFOutline()
