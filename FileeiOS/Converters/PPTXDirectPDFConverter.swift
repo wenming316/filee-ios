@@ -69,6 +69,15 @@ enum PPTXDirectPDFConverter {
             } else {
                 img.draw(in: local)
             }
+            if s.line.on, let lc = s.line.color {
+                let border = UIBezierPath(rect: local)
+                border.lineWidth = max(0.3, s.line.width)
+                uiColor(lc).setStroke()
+                border.stroke()
+            }
+            if let text = s.text, !text.isEmpty {
+                drawText(text, in: local, ctx: ctx)
+            }
         } else {
             let path = shapePath(s, in: local)
             if let p = path, s.geom != "line" {
@@ -198,7 +207,7 @@ enum PPTXDirectPDFConverter {
             let start = CGPoint(x: cx - dx, y: cy - dy)
             let end = CGPoint(x: cx + dx, y: cy + dy)
             let sorted = stops.sorted { $0.pos < $1.pos }
-            let locations = sorted.map { CGFloat(max(0, min(1, $0.pos))) }
+            let locations = sorted.map { CGFloat(max(0.0, min(1.0, $0.pos))) }
             let colors = sorted.map { uiColor($0.color).cgColor }
             if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
                                      colors: colors as CFArray, locations: locations) {

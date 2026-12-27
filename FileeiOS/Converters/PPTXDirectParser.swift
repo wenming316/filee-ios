@@ -397,27 +397,35 @@ extension PPTXDirectParser {
         }
         guard var c = base else { return nil }
         var r = c.r, g = c.g, b = c.b, a = c.a
-        for mod in node.kids("lumMod"), let v = mod.attr("val").flatMap(Double.init) {
-            let f = v / 100000.0
-            r *= f; g *= f; b *= f
+        for mod in node.kids("lumMod") {
+            if let v = mod.attr("val").flatMap(Double.init) {
+                let f = v / 100000.0
+                r *= f; g *= f; b *= f
+            }
         }
-        for off in node.kids("lumOff"), let v = off.attr("val").flatMap(Double.init) {
-            let f = v / 100000.0
-            r += (1 - r) * f; g += (1 - g) * f; b += (1 - b) * f
+        for off in node.kids("lumOff") {
+            if let v = off.attr("val").flatMap(Double.init) {
+                let f = v / 100000.0
+                r += (1 - r) * f; g += (1 - g) * f; b += (1 - b) * f
+            }
         }
-        for sh in node.kids("shade"), let v = sh.attr("val").flatMap(Double.init) {
-            let f = 1 - v / 100000.0
-            r *= f; g *= f; b *= f
+        for sh in node.kids("shade") {
+            if let v = sh.attr("val").flatMap(Double.init) {
+                let f = 1 - v / 100000.0
+                r *= f; g *= f; b *= f
+            }
         }
-        for ti in node.kids("tint"), let v = ti.attr("val").flatMap(Double.init) {
-            let f = v / 100000.0
-            r += (1 - r) * f; g += (1 - g) * f; b += (1 - b) * f
+        for ti in node.kids("tint") {
+            if let v = ti.attr("val").flatMap(Double.init) {
+                let f = v / 100000.0
+                r += (1 - r) * f; g += (1 - g) * f; b += (1 - b) * f
+            }
         }
-        for al in node.kids("alpha"), let v = al.attr("val").flatMap(Double.init) {
-            a *= v / 100000.0
+        for al in node.kids("alpha") {
+            if let v = al.attr("val").flatMap(Double.init) { a *= v / 100000.0 }
         }
         func byte(_ x: Double) -> UInt32 {
-            UInt32(max(0, min(255, round(x * 255))))
+            UInt32(max(0.0, min(255.0, round(x * 255))))
         }
         c.rgba = (byte(r) << 24) | (byte(g) << 16) | (byte(b) << 8) | byte(a)
         return c
@@ -576,6 +584,14 @@ extension PPTXDirectParser {
         }
         s.fill = fill
         s.line = parseLine(spPr?.child("ln"), ctx: ctx)
+        // 图片作为形状填充（p:sp 的 a:blipFill，PPT 常见用法，非 p:pic）
+        if let blipRid = spPr?.first("blipFill", "blip")?.attr("embed"),
+           let target = srels.target(blipRid) {
+            let path = resolve(base: "ppt/slides/x.xml", target: target)
+            if let data = ctx.entries[path], let img = UIImage(data: data) {
+                s.image = img
+            }
+        }
         s.text = parseText(node.first("txBody"), ctx: ctx)
         return s
     }
