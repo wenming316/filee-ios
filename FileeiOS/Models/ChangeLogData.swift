@@ -14,6 +14,11 @@ enum ChangeLogData {
 
     /// 全部版本记录（新 → 旧）
     static let releases: [Release] = [
+        Release(version: "1.8.9", date: "2026-12-27", title: "新增 PPTX 转 PDF 保真直转", changes: [
+            "PPTX 转 PDF 改为原生 PresentationML 直转，按幻灯片绝对坐标还原形状、组合、渐变、表格与图片",
+            "支持 SmartArt（读取 PowerPoint 预生成的 diagrams/drawing 矢量形状树）与主题配色继承",
+            "保留母版/版式公共元素、富文本字体字号颜色对齐与文本框内边距，异常时回退旧链路"
+        ]),
         Release(version: "1.8.8", date: "2026-12-27", title: "修复表格卡片叠页与文字重叠", changes: [
             "修正表格绘制起点：每个表格从当前排版纵坐标续排，不再每次从页顶开始，彻底解决单格表格卡片互相覆盖、文字重叠的问题",
             "补齐单元格内行距（line/lineRule）计算，表格行高与原文一致，页面数与 LibreOffice 基准接近",

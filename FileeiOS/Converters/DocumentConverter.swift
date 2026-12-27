@@ -55,6 +55,17 @@ enum DocumentConverter {
                     // 直转失败时回退到既有富文本渲染，避免转换中断
                 }
             }
+            // v1.8.9：PPTX → PDF 改为保真直转（参照 LibreOffice Impress 直转策略）：
+            // 直接解析 PresentationML，按绝对坐标绘制形状/组合/渐变/表格/SmartArt/图片/富文本。
+            // 旧链路（parseRich 扁平化文本 + DocumentPDFRenderer）作为异常兜底保留。
+            if ext == "pptx" {
+                do {
+                    try PPTXDirectPDFConverter.convert(source: source, to: url)
+                    return [url]
+                } catch {
+                    // 直转失败时回退旧链路
+                }
+            }
             var rich = try parseRich(source: source, ext: ext)
             if rich.isEmpty {
                 try DocumentPDFRenderer.render(text: "（未能从文档中读取到文字内容）", to: url)
