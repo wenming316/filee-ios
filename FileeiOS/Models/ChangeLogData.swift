@@ -14,6 +14,11 @@ enum ChangeLogData {
 
     /// 全部版本记录（新 → 旧）
     static let releases: [Release] = [
+        Release(version: "1.8.8", date: "2026-12-27", title: "修复表格卡片叠页与文字重叠", changes: [
+            "修正表格绘制起点：每个表格从当前排版纵坐标续排，不再每次从页顶开始，彻底解决单格表格卡片互相覆盖、文字重叠的问题",
+            "补齐单元格内行距（line/lineRule）计算，表格行高与原文一致，页面数与 LibreOffice 基准接近",
+            "目录页码随正文真实分页重算，TOC 书签与内部跳转保持正确"
+        ]),
         Release(version: "1.8.7", date: "2026-12-27", title: "重构 DOCX 表格保真渲染", changes: [
             "按 tblGrid 网格列宽精确还原表格，修复此前所有列等宽导致窄列文字竖排与页面裁切的问题",
             "完整支持 gridSpan 横向合并、vMerge 纵向合并、gridBefore/gridAfter 行偏移、单元格边距与垂直对齐",

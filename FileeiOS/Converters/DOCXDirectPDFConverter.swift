@@ -590,7 +590,14 @@ enum DOCXDirectPDFConverter {
                 func flushLine() {
                     guard !curText.isEmpty else { return }
                     let f = cellFont(curRun, base)
-                    let lh = f.lineHeight + 1.5
+                    var lh = f.lineHeight + 1.5
+                    if para.lineRule == "exact" && para.lineSpacing > 0 {
+                        lh = max(4, CGFloat(para.lineSpacing))
+                    } else if para.lineRule == "atLeast" && para.lineSpacing > 0 {
+                        lh = max(lh, CGFloat(para.lineSpacing))
+                    } else if para.lineSpacing > 0 {
+                        lh = max(lh, CGFloat(base) * para.lineSpacing)
+                    }
                     maxLineH = max(maxLineH, lh)
                     lines.append(TLine(
                         text: curText, font: f,
@@ -728,15 +735,16 @@ enum DOCXDirectPDFConverter {
             path.stroke()
         }
 
-        // 9) 逐片绘制并跨页
-        var sliceStartY: CGFloat = slices[0].y
+        // 9) 逐片绘制并跨页：从 state.y 续排，绝不覆盖页顶已有内容
+        var currentY = state.y
+        var sliceStartY = slices[0].y
         for slice in slices {
-            let pageY = top + (slice.y - sliceStartY)
-            if pageY + slice.h > bottom && pageY > top + 0.5 {
+            if currentY + slice.h > bottom && currentY > top + 0.5 {
                 beginPage()
+                currentY = top
                 sliceStartY = slice.y
             }
-            let py = top + (slice.y - sliceStartY)
+            let py = currentY
             let sTop = slice.y
             let sBottom = slice.y + slice.h
 
@@ -783,9 +791,9 @@ enum DOCXDirectPDFConverter {
                                                withAttributes: attrs)
                 }
             }
+            currentY += slice.h
         }
-        let last = slices.last!
-        state.y = top + (last.y + last.h - sliceStartY) + 6
+        state.y = currentY + 6
     }
 
     private static func wrapSimple(_ text: String, font: UIFont, maxWidth: CGFloat) -> [String] {
