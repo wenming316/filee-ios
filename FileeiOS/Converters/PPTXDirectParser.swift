@@ -119,7 +119,7 @@ struct PPPage {
 
 // MARK: - 轻量 XML DOM（保留 localName，兼容 p:/a:/dsp:/dgm: 前缀）
 
-private final class PPXNode {
+fileprivate final class PPXNode {
     let name: String
     var attrs: [String: String]
     var children: [PPXNode] = []
@@ -145,7 +145,7 @@ private final class PPXNode {
     }
 }
 
-private final class PPXBuilder: NSObject, XMLParserDelegate {
+fileprivate final class PPXBuilder: NSObject, XMLParserDelegate {
     let root = PPXNode(name: "#root", attrs: [:])
     private var stack: [PPXNode] = []
     override init() {
@@ -174,7 +174,7 @@ private final class PPXBuilder: NSObject, XMLParserDelegate {
     }
 }
 
-private func ppParseXML(_ data: Data) -> PPXNode? {
+fileprivate func ppParseXML(_ data: Data) -> PPXNode? {
     let b = PPXBuilder()
     let p = XMLParser(data: data)
     p.delegate = b
@@ -188,7 +188,7 @@ enum PPTXDirectParser {
 
     private static let emuPerPt: Double = 12700.0
 
-    struct Relations {
+    fileprivate struct Relations {
         var byId: [String: String] = [:]
         func target(_ id: String?) -> String? {
             guard let id = id else { return nil }
@@ -196,11 +196,11 @@ enum PPTXDirectParser {
         }
     }
 
-    struct Theme {
+    fileprivate struct Theme {
         var colors: [String: RichColor] = [:]
     }
 
-    struct Context {
+    fileprivate struct Context {
         let entries: [String: Data]
         let rels: [String: Relations]   // key: 源 xml 路径（如 ppt/slides/slide1.xml）
         let theme: Theme
@@ -214,8 +214,9 @@ enum PPTXDirectParser {
         var entries: [String: Data] = [:]
         for entry in archive {
             if entry.type == .directory { continue }
-            guard let data = try? archive.extract(entry) else { continue }
-            entries[entry.path] = data
+            var buf = Data()
+            do { _ = try archive.extract(entry) { buf.append($0) } } catch { continue }
+            entries[entry.path] = buf
         }
         guard let presData = entries["ppt/presentation.xml"],
               let pres = ppParseXML(presData) else {
@@ -313,12 +314,12 @@ extension PPTXDirectParser {
         for comp in target.split(separator: "/") {
             if comp == ".." { if !parts.isEmpty { parts.removeLast() } }
             else if comp == "." { continue }
-            else { parts.append(comp) }
+            else { parts.append(String(comp)) }
         }
         return parts.joined(separator: "/")
     }
 
-    private static func loadAllRelations(entries: [String: Data]) -> [String: Relations] {
+    fileprivate static func loadAllRelations(entries: [String: Data]) -> [String: Relations] {
         var out: [String: Relations] = [:]
         for (path, data) in entries where path.hasSuffix(".rels") {
             let dir = (path as NSString).deletingLastPathComponent
@@ -344,7 +345,7 @@ extension PPTXDirectParser {
         return out
     }
 
-    private static func loadTheme(entries: [String: Data], rels: [String: Relations]) -> Theme {
+    fileprivate static func loadTheme(entries: [String: Data], rels: [String: Relations]) -> Theme {
         var t = Theme()
         let path = entries.keys.first { $0.hasPrefix("ppt/theme/theme") && $0.hasSuffix(".xml") }
             ?? "ppt/theme/theme1.xml"
@@ -364,7 +365,7 @@ extension PPTXDirectParser {
     }
 
     /// 解析颜色节点（srgbClr / schemeClr / sysClr / prstClr），支持 lumMod/lumOff/shade/tint/alpha
-    static func parseColor(_ node: PPXNode?, ctx: Context) -> RichColor? {
+    fileprivate static func parseColor(_ node: PPXNode?, ctx: Context) -> RichColor? {
         guard let node = node else { return nil }
         let name = node.name
         var base: RichColor? = nil
@@ -431,7 +432,7 @@ extension PPTXDirectParser {
         return c
     }
 
-    static func parseFill(_ node: PPXNode?, ctx: Context) -> PPFill {
+    fileprivate static func parseFill(_ node: PPXNode?, ctx: Context) -> PPFill {
         guard let node = node else { return .none }
         if node.child("noFill") != nil { return .none }
         if let sf = node.child("solidFill") {
@@ -456,7 +457,7 @@ extension PPTXDirectParser {
         return .none
     }
 
-    static func parseLine(_ node: PPXNode?, ctx: Context) -> PPLine {
+    fileprivate static func parseLine(_ node: PPXNode?, ctx: Context) -> PPLine {
         guard let node = node else { return PPLine() }
         let w = node.attr("w").flatMap(Double.init).map { $0 / emuPerPt } ?? 0.75
         if node.child("noFill") != nil { return PPLine(on: false, color: nil, width: w) }
@@ -468,7 +469,7 @@ extension PPTXDirectParser {
         }
     }
 
-    static func parseBackground(_ node: PPXNode?, ctx: Context) -> RichColor? {
+    fileprivate static func parseBackground(_ node: PPXNode?, ctx: Context) -> RichColor? {
         guard let node = node else { return nil }
         if let solid = node.first("bgPr", "solidFill") {
             if case .solid(let c) = parseFill(solid, ctx: ctx) { return c }
@@ -482,7 +483,7 @@ extension PPTXDirectParser {
 extension PPTXDirectParser {
 
     /// 坐标变换上下文：父组坐标系 -> 幻灯片坐标系
-    private struct Transform {
+    fileprivate struct Transform {
         var scaleX: Double = 1
         var scaleY: Double = 1
         var offsetX: Double = 0
@@ -492,7 +493,7 @@ extension PPTXDirectParser {
         }
     }
 
-    static func parseShapeTree(_ tree: PPXNode, ctx: Context, srels: Relations) -> [PPShape] {
+    fileprivate static func parseShapeTree(_ tree: PPXNode, ctx: Context, srels: Relations) -> [PPShape] {
         var shapes: [PPShape] = []
         for node in tree.children {
             switch node.name {
@@ -513,7 +514,7 @@ extension PPTXDirectParser {
         return shapes
     }
 
-    private static func shapeXfrm(_ node: PPXNode) -> (x: Double, y: Double, w: Double, h: Double,
+    fileprivate static func shapeXfrm(_ node: PPXNode) -> (x: Double, y: Double, w: Double, h: Double,
                                                        rot: Double, flipH: Bool, flipV: Bool,
                                                        chOffX: Double, chOffY: Double,
                                                        chExtW: Double, chExtH: Double)? {
@@ -536,7 +537,7 @@ extension PPTXDirectParser {
                 rot, flipH, flipV, chx / emuPerPt, chy / emuPerPt, chw / emuPerPt, chh / emuPerPt)
     }
 
-    private static func parseGroup(_ node: PPXNode, ctx: Context, srels: Relations,
+    fileprivate static func parseGroup(_ node: PPXNode, ctx: Context, srels: Relations,
                                    parent: Transform) -> [PPShape] {
         guard let t = shapeXfrm(node) else { return [] }
         let (ax, ay) = parent.map(t.x, t.y)
@@ -561,7 +562,7 @@ extension PPTXDirectParser {
         return out
     }
 
-    private static func parseShape(_ node: PPXNode, ctx: Context, srels: Relations,
+    fileprivate static func parseShape(_ node: PPXNode, ctx: Context, srels: Relations,
                                    tf: Transform) -> PPShape? {
         guard let t = shapeXfrm(node) else { return nil }
         let (ax, ay) = tf.map(t.x, t.y)
@@ -596,7 +597,7 @@ extension PPTXDirectParser {
         return s
     }
 
-    private static func parsePicture(_ node: PPXNode, ctx: Context, srels: Relations,
+    fileprivate static func parsePicture(_ node: PPXNode, ctx: Context, srels: Relations,
                                      tf: Transform) -> PPShape? {
         guard let t = shapeXfrm(node),
               let rid = node.first("blipFill", "blip")?.attr("embed") ??
@@ -612,7 +613,7 @@ extension PPTXDirectParser {
         return s
     }
 
-    private static func parseGraphicFrame(_ node: PPXNode, ctx: Context, srels: Relations,
+    fileprivate static func parseGraphicFrame(_ node: PPXNode, ctx: Context, srels: Relations,
                                           tf: Transform) -> [PPShape] {
         guard let t = shapeXfrm(node) else { return [] }
         let (ax, ay) = tf.map(t.x, t.y)
@@ -648,7 +649,7 @@ extension PPTXDirectParser {
         return out
     }
 
-    private static func parseDiagramTree(_ tree: PPXNode, ctx: Context, srels: Relations,
+    fileprivate static func parseDiagramTree(_ tree: PPXNode, ctx: Context, srels: Relations,
                                          tf: Transform) -> [PPShape] {
         var out: [PPShape] = []
         for node in tree.children {
@@ -666,7 +667,7 @@ extension PPTXDirectParser {
     }
 
     /// 自定义几何：把 a:path 的 moveTo/lnTo/cubicBezTo/close 转成 0..1 归一化路径
-    private static func parseCustomGeom(_ cg: PPXNode) -> [PPSubPath] {
+    fileprivate static func parseCustomGeom(_ cg: PPXNode) -> [PPSubPath] {
         var result: [PPSubPath] = []
         for path in cg.first("pathLst")?.kids("path") ?? [] {
             let pw = path.attr("w").flatMap(Double.init) ?? 1
@@ -702,7 +703,7 @@ extension PPTXDirectParser {
 
 extension PPTXDirectParser {
 
-    static func parseText(_ node: PPXNode?, ctx: Context) -> PPText? {
+    fileprivate static func parseText(_ node: PPXNode?, ctx: Context) -> PPText? {
         guard let node = node else { return nil }
         var t = PPText()
         if let bp = node.child("bodyPr") {
@@ -767,7 +768,7 @@ extension PPTXDirectParser {
         }
     }
 
-    static func parseTable(_ tbl: PPXNode, ctx: Context) -> PPTable {
+    fileprivate static func parseTable(_ tbl: PPXNode, ctx: Context) -> PPTable {
         var table = PPTable()
         for gc in tbl.first("tblGrid")?.kids("gridCol") ?? [] {
             table.colWidths.append(gc.attr("w").flatMap(Double.init).map { $0 / emuPerPt } ?? 60)

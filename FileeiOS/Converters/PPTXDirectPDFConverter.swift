@@ -90,11 +90,12 @@ enum PPTXDirectPDFConverter {
                     p.stroke()
                 } else {
                     // 线形连接符
-                    ctx.setStrokeColor(uiColor(lc).cgColor)
-                    ctx.setLineWidth(max(0.3, s.line.width))
-                    ctx.move(to: CGPoint(x: 0, y: s.h / 2))
-                    ctx.addLine(to: CGPoint(x: s.w, y: s.h / 2))
-                    ctx.stroke()
+                    let lp = UIBezierPath()
+                    lp.lineWidth = max(0.3, s.line.width)
+                    lp.move(to: CGPoint(x: 0, y: s.h / 2))
+                    lp.addLine(to: CGPoint(x: s.w, y: s.h / 2))
+                    uiColor(lc).setStroke()
+                    lp.stroke()
                 }
             }
             if let text = s.text, !text.isEmpty {
