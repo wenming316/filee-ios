@@ -62,6 +62,9 @@ struct AppSettings: Codable {
         }
     }
 
+    /// 显式提供无参构造：实现 init(from:) 后编译器不再自动合成无参 init()
+    init() {}
+
     /// 兼容旧版本本地设置：新增字段缺失时使用默认值，避免 JSONDecoder 报 keyNotFound
     enum CodingKeys: String, CodingKey {
         case imageQuality, maxImageDimension, convertGrayscale, pdfRenderScale
