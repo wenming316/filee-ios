@@ -31,6 +31,7 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
         case engineNotFound
         case engineLoadFailed(String)
         case invalidResponse(String)
+        case unsupportedFormat(String)
 
         var errorDescription: String? {
             switch self {
@@ -39,6 +40,8 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
             case .engineLoadFailed(let message):
                 return "转码引擎初始化失败：\(message)"
             case .invalidResponse(let message):
+                return "转码失败：\(message)"
+            case .unsupportedFormat(let message):
                 return "转码失败：\(message)"
             }
         }
@@ -174,37 +177,65 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
 
     // MARK: - SILK v3 帧切分
 
-    /// 解析微信 .aud 中的 SILK 帧边界，兼容头后多余的 0x02
+    /// 解析微信 .aud 中的 SILK v3 帧边界。
+    /// 兼容四类常见变体：
+    ///   1. 标准 0x02 + "#!SILK_V3" + 帧
+    ///   2. 微信头尾随额外 0x02：0x02 + "#!SILK_V3" + 0x02 + 帧
+    ///   3. 无 "#!SILK_V3" 标记的裸 SILK v3 帧流（微信语音库/备份工具导出常见）
+    ///   4. 裸帧流前带 1~2 字节前缀（如 0x02）
+    /// 判定方式：从候选起点按「2 字节小端帧长 + 帧数据」走帧链，
+    /// 要求单帧长度合理、帧数 >= 2，并优先选择恰好消费完整文件的起点。
     private static func parseSilkFrames(_ data: Data) throws -> (frames: [FrameRange], header: Data) {
+        if data.starts(with: Data("#!AMR".utf8)) {
+            throw EngineError.unsupportedFormat("这是 AMR-NB 编码语音（#!AMR），当前引擎仅支持 SILK v3")
+        }
+        for magic in ["RIFF", "OggS", "ID3", "fLaC", "FTYP"] {
+            if data.starts(with: Data(magic.utf8)) {
+                throw EngineError.unsupportedFormat("这是 \(magic) 音频容器，不是微信 SILK v3 语音")
+            }
+        }
+
         let marker = Data("#!SILK_V3".utf8)
-        guard let range = data.range(of: marker) else {
-            throw EngineError.invalidResponse("不是 SILK v3 语音（缺少 #!SILK_V3 文件头）")
+        var starts: [Int] = []
+        if let range = data.range(of: marker) {
+            let end = range.upperBound
+            if end < data.count && data[end] == 2 {
+                starts.append(end + 1) // 优先跳过微信头尾随的额外 0x02
+            }
+            starts.append(end)
+        } else {
+            // 无文件头：按帧链完整性自动判定裸 SILK 起点
+            starts = [0, 1, 2, 3, 4]
         }
-        let headerEnd = range.upperBound
-        var candidates = [headerEnd]
-        if headerEnd < data.count && data[headerEnd] == 2 {
-            candidates.insert(headerEnd + 1, at: 0) // 优先跳过微信头尾随的额外 0x02
-        }
-        var best: [FrameRange] = []
-        for start in candidates {
+
+        var best: (frames: [FrameRange], score: Int)?
+        for start in starts where start < data.count {
             var frames: [FrameRange] = []
             var off = start
             while off + 2 <= data.count {
                 let len = Int(data[off]) | (Int(data[off + 1]) << 8)
-                if len == 0 || off + 2 + len > data.count { break }
+                if len < 8 || len > 4096 || off + 2 + len > data.count { break }
                 frames.append(FrameRange(offset: off, length: len))
                 off += 2 + len
             }
-            if frames.count > best.count { best = frames }
-            // 全部字节恰好解析完（或只剩不足一帧的尾巴）即视为成功
-            if !frames.isEmpty && (off == data.count || data.count - off <= 2) {
+            let trailing = data.count - off
+            guard frames.count >= 2 else { continue }
+            let complete = trailing <= 2
+            let score = (complete ? 1_000_000 : 0) + off + frames.count * 100
+            if best == nil || score > best!.score {
+                best = (frames, score)
+            }
+            if complete && frames.count >= 5 {
                 return (frames, silkHeader)
             }
         }
-        guard !best.isEmpty else {
-            throw EngineError.invalidResponse("无法解析 SILK 语音帧，文件可能已损坏")
+        if let best {
+            return (best.frames, silkHeader)
         }
-        return (best, silkHeader)
+        let headHex = data.prefix(16).map { String(format: "%02x", $0) }.joined(separator: " ")
+        throw EngineError.unsupportedFormat(
+            "无法识别 SILK v3 语音帧（大小 \(data.count) 字节，头部 \(headHex)），请上传此 .aud 原文件以便扩展解码"
+        )
     }
 
     private static func makePlan(frameCount: Int) -> [BatchPlan] {

@@ -140,7 +140,7 @@ enum ConversionEngine {
             } catch let err as AudToMp3Converter.EngineError {
                 // 引擎资源缺失或 WASM 未就绪时，换采样率无意义，直接报错
                 switch err {
-                case .engineNotFound, .engineLoadFailed:
+                case .engineNotFound, .engineLoadFailed, .unsupportedFormat:
                     throw err
                 default:
                     lastError = err
