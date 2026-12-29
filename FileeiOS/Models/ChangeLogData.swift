@@ -14,6 +14,11 @@ enum ChangeLogData {
 
     /// 全部版本记录（新 → 旧）
     static let releases: [Release] = [
+        Release(version: "1.9.2", date: "2026-12-29", title: "修复 .aud 微信头与 MP3 编码兼容性", changes: [
+            "修复微信 .aud 文件头在 #!SILK_V3 后多出 0x02 导致的 SILK 解码失败，改为多候选头自动规范化",
+            "修复 lamejs 输出 Int8Array 负字节直接转 base64 触发的 Invalid character 错误，MP3 编码结果可正常输出",
+            "保留分块回传与 PCM 复制，长语音转换稳定性和内存表现同步保持"
+        ]),
         Release(version: "1.9.1", date: "2026-12-29", title: "修复 .aud 转 MP3 引擎回调报错", changes: [
             "修复 WKWebView 直接调用 async 引擎函数返回 Promise 导致的「JavaScript execution returned a result of an unsupported type」错误，改为原生消息桥异步回调",
             "MP3 编码结果改为分块回传，并去除解码 PCM 的冗余内存拷贝，显著降低长语音（如数小时微信录音）转换时的内存峰值",
