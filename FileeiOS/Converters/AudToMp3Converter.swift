@@ -164,7 +164,7 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
             return $0.index < $1.index
         }
         var mp3 = Data()
-        mp3.reserveCapacity(collected.reduce(0) { $0 + $2.data.count })
+        mp3.reserveCapacity(collected.reduce(0) { $0 + $1.data.count })
         for item in collected { mp3.append(item.data) }
         guard !mp3.isEmpty else {
             throw EngineError.invalidResponse("引擎未返回 MP3 数据（可尝试调整采样率）")
