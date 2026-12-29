@@ -64,7 +64,7 @@ struct JobRowView: View {
             Label("完成", systemImage: "checkmark.circle.fill")
                 .font(.caption2).foregroundStyle(.green)
         case .failed(let msg):
-            Text(msg).font(.caption2).foregroundStyle(.red).lineLimit(1)
+            Text(msg).font(.caption2).foregroundStyle(.red).lineLimit(2)
         }
     }
 }

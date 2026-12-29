@@ -14,6 +14,11 @@ enum ChangeLogData {
 
     /// 全部版本记录（新 → 旧）
     static let releases: [Release] = [
+        Release(version: "1.9.1", date: "2026-12-29", title: "修复 .aud 转 MP3 引擎回调报错", changes: [
+            "修复 WKWebView 直接调用 async 引擎函数返回 Promise 导致的「JavaScript execution returned a result of an unsupported type」错误，改为原生消息桥异步回调",
+            "MP3 编码结果改为分块回传，并去除解码 PCM 的冗余内存拷贝，显著降低长语音（如数小时微信录音）转换时的内存峰值",
+            "队列失败原因最多显示两行，便于查看完整错误提示"
+        ]),
         Release(version: "1.9.0", date: "2026-12-29", title: "新增微信 .aud 语音转 MP3", changes: [
             "内置 AudToMp3Engine 离线转码引擎（SILK v3 解码 WASM + LAME MP3 编码），微信 .aud 语音可直接转 MP3，全程本地处理、不联网不上传",
             "支持从文件 App、其他 App「用 Filee 打开」及「检查外部文件」导入 .aud，注册专有 UTI，并在系统打开方式中可选 Filee",
