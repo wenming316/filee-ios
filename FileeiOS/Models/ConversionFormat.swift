@@ -107,16 +107,24 @@ enum Formats {
 
     /// 音频目标格式（AVFoundation 转码）
     /// 说明：iOS 的 AVAssetExportSession 不直接支持导出 MP3/FLAC 编码。
+    /// MP3 仅由微信 .aud（SILK v3）离线引擎生成，故不列入普通音频目标。
     static let audioTargets: [ConversionFormat] = [
         .init(id: "m4a", ext: "m4a", kind: .audio, label: "M4A", detail: "AAC，Apple 生态通用", utType: UTType("com.apple.m4a-audio")),
         .init(id: "caf", ext: "caf", kind: .audio, label: "CAF", detail: "无损容器", utType: UTType("com.apple.coreaudio-format")),
         .init(id: "wav", ext: "wav", kind: .audio, label: "WAV", detail: "PCM 无损", utType: UTType("public.wav-audio"))
     ]
 
+    /// 微信 .aud 语音目标（SILK v3 → MP3，内联 WASM + LAME 离线转码）
+    static let mp3Target = ConversionFormat(
+        id: "mp3", ext: "mp3", kind: .audio, label: "MP3",
+        detail: "微信 .aud 语音离线转码", utType: UTType("public.mp3")
+    )
+    static let audTargets: [ConversionFormat] = [mp3Target]
+
     /// 所有目标格式（用于"全部"视图），按 ext 去重
     static let allTargets: [ConversionFormat] = {
         var seen = Set<String>()
-        return (imageTargets + pdfTargets + videoTargets + audioTargets + documentTargets).filter {
+        return (imageTargets + pdfTargets + videoTargets + audioTargets + audTargets + documentTargets).filter {
             if seen.contains($0.ext) { return false }
             seen.insert($0.ext)
             return true
@@ -136,7 +144,7 @@ enum Formats {
         switch ext {
         case "pdf": return .pdf
         case "mp4", "mov", "m4v", "avi", "mkv", "webm": return .video
-        case "m4a", "aac", "caf", "mp3", "wav", "flac", "aif", "aiff": return .audio
+        case "m4a", "aac", "caf", "mp3", "wav", "flac", "aif", "aiff", "aud": return .audio
         case "doc", "ceb", "cebx": return .document
         default:
             if let uti = UTType(filenameExtension: ext) {
@@ -161,6 +169,8 @@ enum Formats {
                 .init(id: "md", ext: "md", kind: .document, label: "MD", detail: "Markdown 文本", utType: UTType("net.daringfireball.markdown"))
             ]
         }
+        // 微信 .aud（SILK v3）不是系统可直放音频，只能离线转 MP3
+        if ext == "aud" { return audTargets }
         guard let kind = kind(of: url) else { return [] }
         switch kind {
         case .image:    return imageTargets
@@ -187,7 +197,9 @@ enum Formats {
             UTType("net.daringfireball.markdown"),                     // Markdown
             UTType("public.html"),
             UTType("org.idpf.epub-container"),                          // EPUB 电子书
-            UTType(filenameExtension: "epub")
+            UTType(filenameExtension: "epub"),
+            UTType("com.filee.aud"),                                    // 微信语音 .aud（已在 Info.plist 声明 UTI）
+            UTType(filenameExtension: "aud")
         ]
         return candidates.compactMap { $0 }
     }()

@@ -14,6 +14,11 @@ enum ChangeLogData {
 
     /// 全部版本记录（新 → 旧）
     static let releases: [Release] = [
+        Release(version: "1.9.0", date: "2026-12-29", title: "新增微信 .aud 语音转 MP3", changes: [
+            "内置 AudToMp3Engine 离线转码引擎（SILK v3 解码 WASM + LAME MP3 编码），微信 .aud 语音可直接转 MP3，全程本地处理、不联网不上传",
+            "支持从文件 App、其他 App「用 Filee 打开」及「检查外部文件」导入 .aud，注册专有 UTI，并在系统打开方式中可选 Filee",
+            "设置中可切换 24000 / 16000 / 8000 Hz 解码采样率，声音变调时一键重转；默认采样率失败会自动尝试其他常用采样率"
+        ]),
         Release(version: "1.8.9", date: "2026-12-27", title: "新增 PPTX 转 PDF 保真直转", changes: [
             "PPTX 转 PDF 改为原生 PresentationML 直转，按幻灯片绝对坐标还原形状、组合、渐变、表格与图片",
             "支持 SmartArt（读取 PowerPoint 预生成的 diagrams/drawing 矢量形状树）与主题配色继承",

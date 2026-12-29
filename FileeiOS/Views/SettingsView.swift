@@ -49,6 +49,17 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("微信语音（.aud → MP3）") {
+                    Picker("解码采样率", selection: bind(\.audSampleRate)) {
+                        Text("24000 Hz（推荐）").tag(24000)
+                        Text("16000 Hz").tag(16000)
+                        Text("8000 Hz").tag(8000)
+                    }
+                    Text("声音变快或变慢时，切换采样率后重新转换。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
                 Section("输出") {
                     Toggle("保留原文件名", isOn: bind(\.keepOriginalName))
                     Toggle("图片同时存入相册", isOn: bind(\.saveToPhotoLibrary))

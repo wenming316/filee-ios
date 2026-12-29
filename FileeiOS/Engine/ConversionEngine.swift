@@ -61,6 +61,11 @@ enum ConversionEngine {
             )
 
         case .audio:
+            // 微信 .aud（SILK v3）由内联 WASM + LAME 引擎离线转 MP3，
+            // AVFoundation 无法直接解码该格式。
+            if job.sourceURL.pathExtension.lowercased() == "aud" {
+                return try await convertAudToMP3(job: job, settings: settings)
+            }
             return try await MediaConverter.convertAudio(
                 source: job.sourceURL, target: job.target, settings: settings, onProgress: onProgress
             )
@@ -106,5 +111,51 @@ enum ConversionEngine {
             // Office 文档 / 纯文本 <-> PDF / DOCX / XLSX / PPTX / TXT / CSV / MD
             return try await DocumentConverter.convert(source: job.sourceURL, target: job.target, settings: settings)
         }
+    }
+
+    // MARK: - 微信 .aud → MP3
+
+    private static func convertAudToMP3(job: ConversionJob, settings: AppSettings) async throws -> [URL] {
+        let data = try Data(contentsOf: job.sourceURL)
+        guard !data.isEmpty else {
+            throw ConvertError.readFailed(job.sourceURL.lastPathComponent)
+        }
+        // 按用户设置的采样率优先，失败时依次尝试微信常见采样率
+        var rates = [settings.audSampleRate, 24000, 16000, 8000]
+        var seen = Set<Int>()
+        rates = rates.filter { seen.insert($0).inserted }
+
+        var lastError: Error?
+        var converted: AudToMp3Converter.Converted?
+        for rate in rates {
+            do {
+                converted = try await AudToMp3Converter.shared.convert(audData: data, sampleRate: rate)
+                break
+            } catch let err as AudToMp3Converter.EngineError {
+                // 引擎资源缺失或 WASM 未就绪时，换采样率无意义，直接报错
+                switch err {
+                case .engineNotFound, .engineLoadFailed:
+                    throw err
+                default:
+                    lastError = err
+                }
+            } catch {
+                lastError = error
+            }
+        }
+        guard let converted else {
+            throw lastError ?? ConvertError.encodeFailed("微信 .aud 语音解码失败")
+        }
+
+        let dir = AppSettings.outputDirectory()
+        let base = settings.keepOriginalName
+            ? job.sourceURL.deletingPathExtension().lastPathComponent
+            : job.sourceURL.deletingPathExtension().lastPathComponent + "-filee"
+        var url = dir.appendingPathComponent("\(base).mp3")
+        if FileManager.default.fileExists(atPath: url.path) {
+            url = dir.appendingPathComponent("\(base)-\(Int(Date().timeIntervalSince1970)).mp3")
+        }
+        try converted.mp3Data.write(to: url, options: .atomic)
+        return [url]
     }
 }

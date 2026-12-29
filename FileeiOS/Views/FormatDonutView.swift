@@ -99,7 +99,7 @@ struct FormatDonutView: View {
         switch format.ext.lowercased() {
         case "jpg", "jpeg", "png", "heic", "tiff", "bmp": return "photo"
         case "mp4", "mov", "m4v": return "video"
-        case "m4a", "caf", "wav": return "waveform"
+        case "m4a", "caf", "wav", "mp3": return "waveform"
         case "pdf": return "doc.text"
         case "docx": return "doc"
         case "xlsx", "csv": return "tablecells"

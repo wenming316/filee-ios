@@ -15,6 +15,9 @@ struct AppSettings: Codable {
     var videoQuality: VideoQuality = .medium
     var videoResize: VideoResize = .original
 
+    // 微信 .aud 语音解码采样率（24000 iPhone 常用；声音变调可切 16000 / 8000）
+    var audSampleRate: Int = 24000
+
     // 输出
     var keepOriginalName: Bool = true
     var saveToPhotoLibrary: Bool = false
@@ -57,6 +60,28 @@ struct AppSettings: Codable {
             case .dark: return "深色"
             }
         }
+    }
+
+    /// 兼容旧版本本地设置：新增字段缺失时使用默认值，避免 JSONDecoder 报 keyNotFound
+    enum CodingKeys: String, CodingKey {
+        case imageQuality, maxImageDimension, convertGrayscale, pdfRenderScale
+        case videoQuality, videoResize, audSampleRate
+        case keepOriginalName, saveToPhotoLibrary, accentColorHex, appearance
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        imageQuality = try c.decodeIfPresent(Double.self, forKey: .imageQuality) ?? 0.85
+        maxImageDimension = try c.decodeIfPresent(Int.self, forKey: .maxImageDimension) ?? 0
+        convertGrayscale = try c.decodeIfPresent(Bool.self, forKey: .convertGrayscale) ?? false
+        pdfRenderScale = try c.decodeIfPresent(Double.self, forKey: .pdfRenderScale) ?? 2.0
+        videoQuality = try c.decodeIfPresent(VideoQuality.self, forKey: .videoQuality) ?? .medium
+        videoResize = try c.decodeIfPresent(VideoResize.self, forKey: .videoResize) ?? .original
+        audSampleRate = try c.decodeIfPresent(Int.self, forKey: .audSampleRate) ?? 24000
+        keepOriginalName = try c.decodeIfPresent(Bool.self, forKey: .keepOriginalName) ?? true
+        saveToPhotoLibrary = try c.decodeIfPresent(Bool.self, forKey: .saveToPhotoLibrary) ?? false
+        accentColorHex = try c.decodeIfPresent(String.self, forKey: .accentColorHex) ?? "7F77DD"
+        appearance = try c.decodeIfPresent(Appearance.self, forKey: .appearance) ?? .system
     }
 
     /// 输出目录：App 文档目录 /Filee Output

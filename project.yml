@@ -16,8 +16,8 @@ settings:
   base:
     SWIFT_VERSION: "5.9"
     CODE_SIGN_STYLE: Manual
-    CURRENT_PROJECT_VERSION: 25
-    MARKETING_VERSION: 1.8.9
+    CURRENT_PROJECT_VERSION: 26
+    MARKETING_VERSION: 1.9.0
     TARGETED_DEVICE_FAMILY: "1,2"
     SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
@@ -111,6 +111,13 @@ targets:
               public.filename-extension:
                 - md
                 - markdown
+          - UTTypeIdentifier: com.filee.aud
+            UTTypeDescription: "微信语音文件（SILK v3）"
+            UTTypeConformsTo:
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - aud
         CFBundleDocumentTypes:
           # 微信等 App 分享网页链接时传递的是 URL，声明 public.url 让 Filee 出现在「打开方式」列表。
           - CFBundleTypeName: "Web URL"
@@ -139,6 +146,7 @@ targets:
               - com.founder.cebx
               - org.idpf.epub-container
               - net.daringfireball.markdown
+              - com.filee.aud
             CFBundleTypeExtensions:
               - heic
               - heif
@@ -171,6 +179,7 @@ targets:
               - html
               - htm
               - rtf
+              - aud
   # ─────────────────────────────────────────────────────────────
   # 分享扩展：出现在微信/浏览器「用其他应用打开 / 分享」面板。
   # 接收 URL/文本/文件后回跳 filee://open 深链给主 App 处理。
