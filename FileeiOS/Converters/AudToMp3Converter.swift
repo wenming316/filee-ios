@@ -136,7 +136,7 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
         }
     }
 
-    private func finish(callId: String, result: Converted?, error: Error?) {
+    private func finish(_ callId: String, result: Converted?, error: Error?) {
         guard let call = pendingCalls.removeValue(forKey: callId) else { return }
         if let error {
             call.continuation.resume(throwing: error)
