@@ -336,6 +336,12 @@ final class ConversionViewModel: ObservableObject {
         isConverting = true
         defer { isConverting = false }
 
+        // 进入转换时先把队列行切到「转换中」，否则进度回调无法在行内显示为百分比
+        for idx in jobs.indices {
+            jobs[idx].status = .converting
+            jobs[idx].progress = 0
+        }
+
         let snapshot = jobs
         let currentSettings = settings  // 在进入非隔离闭包前捕获，避免 actor 边界问题
 

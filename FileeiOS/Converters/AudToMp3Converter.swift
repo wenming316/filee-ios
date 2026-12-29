@@ -1,21 +1,22 @@
 import Foundation
 import WebKit
 
-// MARK: - 微信 .aud (SILK v3) → MP3 离线转码引擎封装
+// MARK: - 微信 .aud (SILK v3) → MP3 离线转码引擎封装（流式分批）
 //
 // 来源：资料库「你的 iOS 工程」中的 AudToMp3Converter.swift + AudToMp3Engine.html
 // 集成：AudToMp3Engine.html 已放入 App Bundle（Copy Bundle Resources），
 //       WKWebView 以 loadHTMLString 加载内联 JS/WASM，全程离线，不申请网络权限。
 //
-// 通信方式：window.audToMp3Base64 是 async 函数，返回 Promise；
-//       WKWebView.evaluateJavaScript 无法序列化 Promise（会报
-//       "JavaScript execution returned a result of an unsupported type"），
-//       因此统一调用 window.audToMp3Native，由 messageHandlers.audToMp3Bridge
-//       分块回传 MP3 数据与完成/失败事件。
+// 通信方式：window.audToMp3Base64 / audToMp3Native 是 async 函数，返回 Promise；
+//       WKWebView.evaluateJavaScript 无法序列化 Promise，因此统一调用
+//       window.audToMp3DecodeBatch，由 messageHandlers.audToMp3Bridge 分块回传 MP3。
+//
+// 长语音策略：Swift 侧按 SILK v3 帧长度切分，每批约 500 帧（10 秒音频）拼上
+//       标准头 0x02 + "#!SILK_V3" 后交给 WASM 解码并即时 LAME 编码回传，
+//       批间重叠 8 帧以平滑解码器状态。内存恒定，UI 可显示逐批进度。
 //
 // 说明：原独立界面使用 .fileImporter，与 Filee 真机导入规范冲突，
-//       故统一由 Filee 主流程（UIDocumentPickerViewController / 外部文件打开）导入，
-//       本文件只保留底层转码引擎。
+//       故统一由 Filee 主流程（UIDocumentPickerViewController / 外部文件打开）导入。
 
 @MainActor
 final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
@@ -43,20 +44,36 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
         }
     }
 
-    private final class PendingCall {
+    private struct FrameRange {
+        let offset: Int
+        let length: Int
+    }
+
+    private struct BatchPlan {
+        let index: Int
+        let start: Int
+        let end: Int
+        let skip: Int
+    }
+
+    private final class BatchCall {
         var chunks: [Int: Data] = [:]
         var totalBytes = 0
-        let continuation: CheckedContinuation<Converted, Error>
-        init(_ continuation: CheckedContinuation<Converted, Error>) {
+        let continuation: CheckedContinuation<(durationMs: Int, chunks: [(Int, Data)]), Error>
+        init(_ continuation: CheckedContinuation<(durationMs: Int, chunks: [(Int, Data)]), Error>) {
             self.continuation = continuation
         }
     }
 
+    private static let silkHeader = Data([2] + Array("#!SILK_V3".utf8))
+    private static let batchFrames = 500     // 每批 500 帧 × 20ms = 10 秒音频
+    private static let overlapFrames = 8     // 批间重叠 8 帧（160ms）平滑解码器状态
+    private static let bridgeName = "audToMp3Bridge"
+
     static let shared = AudToMp3Converter()
     private var webView: WKWebView?
     private var preparing: Task<Void, Error>?
-    private var pendingCalls: [String: PendingCall] = [:]
-    private let bridgeName = "audToMp3Bridge"
+    private var pendingBatches: [String: BatchCall] = [:]
 
     /// 懒加载 WKWebView 并等待内联 WASM 解码器就绪；只初始化一次，后续复用
     private func prepare() async throws -> WKWebView {
@@ -78,9 +95,7 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
             }
             let html = try String(contentsOfFile: path, encoding: .utf8)
             let wv = WKWebView(frame: .zero)
-            // 注册原生消息桥（WKUserContentController 持有 handler，shared 为常驻单例）
-            wv.configuration.userContentController.add(self, name: bridgeName)
-            // 引擎已把 JS 和 WASM 全部内联，loadHTMLString 无需任何本地文件访问权限
+            wv.configuration.userContentController.add(self, name: Self.bridgeName)
             wv.loadHTMLString(html, baseURL: nil)
             // 内联 WASM 约 380 KB，低速设备解码需要时间，最多等待 15 秒
             for _ in 0..<150 {
@@ -104,40 +119,150 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
         return webView
     }
 
-    /// 将微信 .aud（SILK v3）转成 MP3
+    /// 将微信 .aud（SILK v3）按帧分批转成 MP3
     /// - Parameters:
     ///   - audData: .aud 文件的原始二进制
     ///   - sampleRate: 采样率，iPhone 微信语音通常为 24000；声音变调时可试 16000 / 8000
-    ///   - bitrate: MP3 码率，默认 96 kbps（语音足够清晰，体积小）
-    func convert(audData: Data, sampleRate: Int = 24000, bitrate: Int = 96) async throws -> Converted {
+    ///   - bitrate: MP3 码率，默认 96 kbps
+    ///   - onProgress: 逐批进度回调（0...1）
+    func convert(
+        audData: Data,
+        sampleRate: Int = 24000,
+        bitrate: Int = 96,
+        onProgress: ((Double) -> Void)? = nil
+    ) async throws -> Converted {
         let wv = try await prepare()
+        let (frames, header) = try Self.parseSilkFrames(audData)
+        let plan = Self.makePlan(frameCount: frames.count)
         let callId = UUID().uuidString
-        let b64 = audData.base64EncodedString()
-        // 用 JSON 序列化生成安全参数，避免 base64 内容触发 JS 转义问题
-        let jsonArg = String(data: try JSONSerialization.data(withJSONObject: [callId, b64]), encoding: .utf8)!
-        let js = "window.audToMp3Native(\(jsonArg), \(sampleRate), \(bitrate)); undefined;"
+
+        var collected: [(batch: Int, index: Int, data: Data)] = []
+        var durationMs = 0
+        for (batchIndex, p) in plan.enumerated() {
+            var batchData = Data(header)
+            for f in frames[p.start..<p.end] {
+                batchData.append(audData[f.offset ..< (f.offset + 2 + f.length)])
+            }
+            let result = try await runBatch(
+                wv: wv,
+                callId: callId,
+                batch: batchIndex,
+                batchData: batchData,
+                sampleRate: sampleRate,
+                bitrate: bitrate,
+                skipFrames: p.skip
+            )
+            durationMs += max(0, result.durationMs - p.skip * 20)
+            for (index, data) in result.chunks {
+                collected.append((batchIndex, index, data))
+            }
+            onProgress?(Double(batchIndex + 1) / Double(plan.count))
+        }
+
+        collected.sort {
+            if $0.batch != $1.batch { return $0.batch < $1.batch }
+            return $0.index < $1.index
+        }
+        var mp3 = Data()
+        mp3.reserveCapacity(collected.reduce(0) { $0 + $2.data.count })
+        for item in collected { mp3.append(item.data) }
+        guard !mp3.isEmpty else {
+            throw EngineError.invalidResponse("引擎未返回 MP3 数据（可尝试调整采样率）")
+        }
+        return Converted(mp3Data: mp3, durationMs: durationMs, sampleRate: sampleRate)
+    }
+
+    // MARK: - SILK v3 帧切分
+
+    /// 解析微信 .aud 中的 SILK 帧边界，兼容头后多余的 0x02
+    private static func parseSilkFrames(_ data: Data) throws -> (frames: [FrameRange], header: Data) {
+        let marker = Data("#!SILK_V3".utf8)
+        guard let range = data.range(of: marker) else {
+            throw EngineError.invalidResponse("不是 SILK v3 语音（缺少 #!SILK_V3 文件头）")
+        }
+        let headerEnd = range.upperBound
+        var candidates = [headerEnd]
+        if headerEnd < data.count && data[headerEnd] == 2 {
+            candidates.insert(headerEnd + 1, at: 0) // 优先跳过微信头尾随的额外 0x02
+        }
+        var best: [FrameRange] = []
+        for start in candidates {
+            var frames: [FrameRange] = []
+            var off = start
+            while off + 2 <= data.count {
+                let len = Int(data[off]) | (Int(data[off + 1]) << 8)
+                if len == 0 || off + 2 + len > data.count { break }
+                frames.append(FrameRange(offset: off, length: len))
+                off += 2 + len
+            }
+            if frames.count > best.count { best = frames }
+            // 全部字节恰好解析完（或只剩不足一帧的尾巴）即视为成功
+            if !frames.isEmpty && (off == data.count || data.count - off <= 2) {
+                return (frames, silkHeader)
+            }
+        }
+        guard !best.isEmpty else {
+            throw EngineError.invalidResponse("无法解析 SILK 语音帧，文件可能已损坏")
+        }
+        return (best, silkHeader)
+    }
+
+    private static func makePlan(frameCount: Int) -> [BatchPlan] {
+        var plan: [BatchPlan] = []
+        var start = 0
+        var index = 0
+        while start < frameCount {
+            let end = min(start + batchFrames, frameCount)
+            let skip = start == 0 ? 0 : overlapFrames
+            plan.append(BatchPlan(index: index, start: start, end: end, skip: skip))
+            if end == frameCount { break }
+            start = max(start + 1, end - overlapFrames)
+            index += 1
+        }
+        return plan
+    }
+
+    // MARK: - 单批解码桥接
+
+    private func runBatch(
+        wv: WKWebView,
+        callId: String,
+        batch: Int,
+        batchData: Data,
+        sampleRate: Int,
+        bitrate: Int,
+        skipFrames: Int
+    ) async throws -> (durationMs: Int, chunks: [(Int, Data)]) {
+        let key = "\(callId)-\(batch)"
+        let b64 = batchData.base64EncodedString()
+        let jsonArg = String(data: try JSONSerialization.data(
+            withJSONObject: [callId, batch, b64, sampleRate, bitrate, skipFrames]
+        ), encoding: .utf8)!
+        let js = "window.audToMp3DecodeBatch(\(jsonArg)); undefined;"
 
         return try await withCheckedThrowingContinuation { continuation in
-            let call = PendingCall(continuation)
-            pendingCalls[callId] = call
-            // 脚本本身立即返回 undefined；实际结果由 messageHandler 异步回调
+            pendingBatches[key] = BatchCall(continuation)
             wv.evaluateJavaScript(js) { [weak self] _, error in
                 guard let self, let error else { return }
                 Task { @MainActor in
-                    self.finish(callId, result: nil, error: error)
+                    self.finishBatch(key, result: nil, error: error)
                 }
             }
-            // 超长语音解码可能耗时较久，设置 10 分钟保护避免永久挂起
+            // 单批仅约 10 秒音频，90 秒无响应视为引擎卡死
             Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 600 * 1_000_000_000)
-                self.finish(callId, result: nil,
-                            error: EngineError.invalidResponse("转码超时，请检查音频长度后重试"))
+                try? await Task.sleep(nanoseconds: 90 * 1_000_000_000)
+                self.finishBatch(key, result: nil,
+                                 error: EngineError.invalidResponse("第 \(batch + 1) 段解码超时，请重试或切换采样率"))
             }
         }
     }
 
-    private func finish(_ callId: String, result: Converted?, error: Error?) {
-        guard let call = pendingCalls.removeValue(forKey: callId) else { return }
+    private func finishBatch(
+        _ key: String,
+        result: (durationMs: Int, chunks: [(Int, Data)])?,
+        error: Error?
+    ) {
+        guard let call = pendingBatches.removeValue(forKey: key) else { return }
         if let error {
             call.continuation.resume(throwing: error)
         } else if let result {
@@ -152,38 +277,30 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
         _ userContentController: WKUserContentController,
         didReceive message: WKScriptMessage
     ) {
-        guard message.name == bridgeName, let body = message.body as? [String: Any],
+        guard message.name == Self.bridgeName, let body = message.body as? [String: Any],
               let callId = body["callId"] as? String else { return }
         let type = body["type"] as? String ?? ""
+        let batch = (body["batch"] as? NSNumber)?.intValue ?? 0
+        let key = "\(callId)-\(batch)"
         Task { @MainActor in
-            guard let call = pendingCalls[callId] else { return }
             switch type {
             case "chunk":
-                if let b64 = body["b64"] as? String, let data = Data(base64Encoded: b64), !data.isEmpty {
-                    let index = (body["index"] as? NSNumber)?.intValue ?? call.chunks.count
-                    call.chunks[index] = data
-                    call.totalBytes += data.count
+                guard let call = pendingBatches[key],
+                      let b64 = body["b64"] as? String,
+                      let data = Data(base64Encoded: b64), !data.isEmpty else { return }
+                let index = (body["index"] as? NSNumber)?.intValue ?? call.chunks.count
+                call.chunks[index] = data
+                call.totalBytes += data.count
+            case "batchDone":
+                guard let call = pendingBatches[key] else { return }
+                let duration = (body["durationMs"] as? NSNumber)?.intValue ?? 0
+                let chunks = call.chunks.keys.sorted().compactMap { idx in
+                    call.chunks[idx].map { (idx, $0) }
                 }
-            case "done":
-                var mp3 = Data()
-                mp3.reserveCapacity(call.totalBytes)
-                for index in call.chunks.keys.sorted() {
-                    if let part = call.chunks[index] { mp3.append(part) }
-                }
-                guard !mp3.isEmpty else {
-                    finish(callId, result: nil,
-                           error: EngineError.invalidResponse("引擎未返回 MP3 数据（可尝试调整采样率）"))
-                    return
-                }
-                let converted = Converted(
-                    mp3Data: mp3,
-                    durationMs: (body["durationMs"] as? NSNumber)?.intValue ?? 0,
-                    sampleRate: (body["sampleRate"] as? NSNumber)?.intValue ?? 24000
-                )
-                finish(callId, result: converted, error: nil)
+                finishBatch(key, result: (duration, chunks), error: nil)
             case "fail":
                 let msg = body["error"] as? String ?? "未知解码错误"
-                finish(callId, result: nil, error: EngineError.invalidResponse(msg))
+                finishBatch(key, result: nil, error: EngineError.invalidResponse(msg))
             default:
                 break
             }

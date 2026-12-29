@@ -177,6 +177,55 @@ window.audToMp3Native = async function (callId, audBase64, sampleRate = 24000, b
     });
   } catch (e) { fail(e); }
 };
+// 分批解码接口：每段 SILK 帧自带标准头，由 Swift 侧按帧切分并串行调用，
+// 避免长语音一次性全量解码导致主线程长时间阻塞与内存暴涨。
+window.audToMp3DecodeBatch = async function (callId, batch, audBase64, sampleRate = 24000, bitrate = 96, skipFrames = 0) {
+  const fail = (e) => {
+    try {
+      window.webkit.messageHandlers.audToMp3Bridge.postMessage({
+        callId: callId, type: 'fail',
+        error: String((e && e.message) || e || '未知解码错误')
+      });
+    } catch (_) {}
+  };
+  try {
+    sampleRate = Number(sampleRate) || 24000;
+    bitrate = Number(bitrate) || 96;
+    batch = Number(batch) || 0;
+    skipFrames = Math.max(0, Number(skipFrames) || 0);
+    const raw = base64ToBytes(audBase64);
+    const { data: pcm, duration } = await decode(raw, sampleRate);
+    const frameSamples = sampleRate / 50; // SILK v3 每帧 20ms
+    const skipSamples = Math.min(skipFrames * frameSamples, pcm.byteLength / 2);
+    const samples = new Int16Array(pcm.buffer, pcm.byteOffset, pcm.byteLength / 2).subarray(skipSamples);
+    const encoder = new lamejs.Mp3Encoder(1, sampleRate, bitrate);
+    const STEP = 1152 * 50;
+    let chunkIndex = 0, totalBytes = 0;
+    for (let i = 0; i < samples.length; i += STEP) {
+      const block = encoder.encodeBuffer(samples.subarray(i, Math.min(i + STEP, samples.length)));
+      if (block.length) {
+        window.webkit.messageHandlers.audToMp3Bridge.postMessage({
+          callId: callId, type: 'chunk', batch: batch,
+          index: chunkIndex++, b64: bytesToBase64(block)
+        });
+        totalBytes += block.length;
+      }
+    }
+    const tail = encoder.flush();
+    if (tail.length) {
+      window.webkit.messageHandlers.audToMp3Bridge.postMessage({
+        callId: callId, type: 'chunk', batch: batch,
+        index: chunkIndex++, b64: bytesToBase64(tail)
+      });
+      totalBytes += tail.length;
+    }
+    window.webkit.messageHandlers.audToMp3Bridge.postMessage({
+      callId: callId, type: 'batchDone', batch: batch,
+      durationMs: Math.max(0, duration - skipFrames * 20),
+      totalBytes: totalBytes, chunks: chunkIndex
+    });
+  } catch (e) { fail(e); }
+};
 window.ENGINE_READY = true;
 </script>
 </body></html>

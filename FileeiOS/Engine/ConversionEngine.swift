@@ -64,7 +64,7 @@ enum ConversionEngine {
             // 微信 .aud（SILK v3）由内联 WASM + LAME 引擎离线转 MP3，
             // AVFoundation 无法直接解码该格式。
             if job.sourceURL.pathExtension.lowercased() == "aud" {
-                return try await convertAudToMP3(job: job, settings: settings)
+                return try await convertAudToMP3(job: job, settings: settings, onProgress: onProgress)
             }
             return try await MediaConverter.convertAudio(
                 source: job.sourceURL, target: job.target, settings: settings, onProgress: onProgress
@@ -115,7 +115,11 @@ enum ConversionEngine {
 
     // MARK: - 微信 .aud → MP3
 
-    private static func convertAudToMP3(job: ConversionJob, settings: AppSettings) async throws -> [URL] {
+    private static func convertAudToMP3(
+        job: ConversionJob,
+        settings: AppSettings,
+        onProgress: @escaping (Double) -> Void
+    ) async throws -> [URL] {
         let data = try Data(contentsOf: job.sourceURL)
         guard !data.isEmpty else {
             throw ConvertError.readFailed(job.sourceURL.lastPathComponent)
@@ -129,7 +133,9 @@ enum ConversionEngine {
         var converted: AudToMp3Converter.Converted?
         for rate in rates {
             do {
-                converted = try await AudToMp3Converter.shared.convert(audData: data, sampleRate: rate)
+                converted = try await AudToMp3Converter.shared.convert(
+                    audData: data, sampleRate: rate, onProgress: onProgress
+                )
                 break
             } catch let err as AudToMp3Converter.EngineError {
                 // 引擎资源缺失或 WASM 未就绪时，换采样率无意义，直接报错

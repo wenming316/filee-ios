@@ -14,6 +14,12 @@ enum ChangeLogData {
 
     /// 全部版本记录（新 → 旧）
     static let releases: [Release] = [
+        Release(version: "1.9.3", date: "2026-12-30", title: "长语音 .aud 改为流式分批转换", changes: [
+            "按 SILK v3 帧边界将长语音切成约 10 秒一批，逐批解码并即时编码回传，内存占用恒定，解决数十分钟微信语音一直卡在「转换中」的问题",
+            "批次之间重叠 8 帧平滑解码器状态，避免分段边界音质跳变；转换过程实时显示百分比进度",
+            "修复队列行在转换期间仍显示「待转换」的问题，现在会显示「转换中 xx%」",
+            "每批独立超时保护（90 秒），引擎异常时及时报错而不是无限等待"
+        ]),
         Release(version: "1.9.2", date: "2026-12-29", title: "修复 .aud 微信头与 MP3 编码兼容性", changes: [
             "修复微信 .aud 文件头在 #!SILK_V3 后多出 0x02 导致的 SILK 解码失败，改为多候选头自动规范化",
             "修复 lamejs 输出 Int8Array 负字节直接转 base64 触发的 Invalid character 错误，MP3 编码结果可正常输出",
