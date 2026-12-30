@@ -14,6 +14,11 @@ enum ChangeLogData {
 
     /// 全部版本记录（新 → 旧）
     static let releases: [Release] = [
+        Release(version: "1.9.6", date: "2026-12-30", title: "彻底修复 silk.wasm URL 解析失败导致的转码失败", changes: [
+            "定位从首个版本至今的真正根因：Emscripten 在使用内联 WASM 前会先执行 new URL(\"silk.wasm\", location.href)，而 loadHTMLString(baseURL: nil) 下 location.href 为 about:blank，URL 解析直接抛异常",
+            "为 silk-wasm 配置 locateFile 返回合法的 https://localhost/silk.wasm 并移除 new URL(location.href) 调用；WASM 二进制仍全部内联使用，全程零网络请求",
+            "加载引擎时指定合法 baseURL（https://localhost/），避免 about:blank 下任何相对 URL 解析异常"
+        ]),
         Release(version: "1.9.5", date: "2026-12-30", title: "修复 .aud 转换卡在 0% 不结束的问题", changes: [
             "定位根因：离屏 WKWebView 未加入视图层级时 iOS 会暂停其页面进程，WASM 编译与消息回调全部冻结，导致一直显示「转换中 0%」",
             "修复：引擎 WebView 现挂载到 keyWindow（1×1、透明、不可交互），页面进程保持活跃，解码与回传正常执行",

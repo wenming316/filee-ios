@@ -100,7 +100,10 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
             let html = try String(contentsOfFile: path, encoding: .utf8)
             let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
             wv.configuration.userContentController.add(self, name: Self.bridgeName)
-            wv.loadHTMLString(html, baseURL: nil)
+            // baseURL 必须给合法的 http URL：about:blank 下 location.href 非法，
+            // 任何 new URL("silk.wasm", location.href) 都会抛 "cannot be parsed as a URL"。
+            // WASM 二进制已内联（wasmBinary），不会发起任何网络请求。
+            wv.loadHTMLString(html, baseURL: URL(string: "https://localhost/"))
             // 关键：WKWebView 不在视图层级时，iOS 会暂停其页面进程，
             // 异步任务（WASM 编译、messageHandler 回传）全部冻结，转换会永远卡住。
             // 因此必须挂到 keyWindow 上（1x1、几乎透明、不可交互）保持活跃。
