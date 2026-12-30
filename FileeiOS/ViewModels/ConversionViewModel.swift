@@ -340,6 +340,7 @@ final class ConversionViewModel: ObservableObject {
         for idx in jobs.indices {
             jobs[idx].status = .converting
             jobs[idx].progress = 0
+            jobs[idx].stageText = "准备转换引擎…"
         }
 
         let snapshot = jobs
@@ -385,6 +386,7 @@ final class ConversionViewModel: ObservableObject {
                             Task { @MainActor in
                                 if let idx = self.jobs.firstIndex(where: { $0.id == job.id }) {
                                     self.jobs[idx].progress = progress
+                                    self.jobs[idx].stageText = nil
                                 }
                             }
                         }

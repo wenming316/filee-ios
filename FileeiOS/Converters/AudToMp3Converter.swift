@@ -33,6 +33,7 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
         case engineLoadFailed(String)
         case invalidResponse(String)
         case unsupportedFormat(String)
+        case engineUnresponsive(String)
 
         var errorDescription: String? {
             switch self {
@@ -44,6 +45,8 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
                 return "转码失败：\(message)"
             case .unsupportedFormat(let message):
                 return "转码失败：\(message)"
+            case .engineUnresponsive(let message):
+                return "转码引擎无响应：\(message)"
             }
         }
     }
@@ -120,7 +123,7 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
                 }
                 try await Task.sleep(nanoseconds: 100_000_000)
             }
-            throw EngineError.engineLoadFailed("WASM 解码器未在 15 秒内就绪")
+            throw EngineError.engineLoadFailed("WASM 解码器未在 15 秒内就绪（引擎通信通道无响应，请保持 App 在前台）")
         }
         preparing = task
         do {
@@ -162,38 +165,32 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
         let wv = try await prepare()
         let (frames, header) = try Self.parseSilkFrames(audData)
         let plan = Self.makePlan(frameCount: frames.count)
-        let callId = UUID().uuidString
 
-        var collected: [(batch: Int, index: Int, data: Data)] = []
+        var mp3 = Data()
         var durationMs = 0
         for (batchIndex, p) in plan.enumerated() {
             var batchData = Data(header)
             for f in frames[p.start..<p.end] {
                 batchData.append(audData[f.offset ..< (f.offset + 2 + f.length)])
             }
-            let result = try await runBatch(
-                wv: wv,
-                callId: callId,
-                batch: batchIndex,
-                batchData: batchData,
-                sampleRate: sampleRate,
-                bitrate: bitrate,
-                skipFrames: p.skip
-            )
-            durationMs += max(0, result.durationMs - p.skip * 20)
-            for (index, data) in result.chunks {
-                collected.append((batchIndex, index, data))
+            do {
+                let result = try await runBatch(
+                    wv: wv,
+                    batchData: batchData,
+                    sampleRate: sampleRate,
+                    bitrate: bitrate,
+                    skipFrames: p.skip
+                )
+                durationMs += result.durationMs
+                mp3.append(result.mp3)
+            } catch {
+                throw EngineError.invalidResponse(
+                    "第 \(batchIndex + 1)/\(plan.count) 段失败：\(error.localizedDescription)"
+                )
             }
             onProgress?(Double(batchIndex + 1) / Double(plan.count))
         }
 
-        collected.sort {
-            if $0.batch != $1.batch { return $0.batch < $1.batch }
-            return $0.index < $1.index
-        }
-        var mp3 = Data()
-        mp3.reserveCapacity(collected.reduce(0) { $0 + $1.data.count })
-        for item in collected { mp3.append(item.data) }
         guard !mp3.isEmpty else {
             throw EngineError.invalidResponse("引擎未返回 MP3 数据（可尝试调整采样率）")
         }
@@ -278,39 +275,122 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
         return plan
     }
 
-    // MARK: - 单批解码桥接
+    // MARK: - 单批解码桥接（双通道）
 
+    /// 单批解码：优先用 `callAsyncJavaScript`（WebKit 内部 await JS Promise），
+    /// 失败时退回「evaluateJavaScript 启动 + 轮询 window.__fileeJobs」。
+    /// 两条通道都走 evaluateJavaScript 家族 API——真机已验证其可用；
+    /// WKScriptMessageHandler 的 postMessage 在真机上不可靠，故不再作为主通道。
     private func runBatch(
         wv: WKWebView,
-        callId: String,
-        batch: Int,
         batchData: Data,
         sampleRate: Int,
         bitrate: Int,
         skipFrames: Int
-    ) async throws -> (durationMs: Int, chunks: [(Int, Data)]) {
-        let key = "\(callId)-\(batch)"
+    ) async throws -> (durationMs: Int, mp3: Data) {
         let b64 = batchData.base64EncodedString()
-        let jsonArg = String(data: try JSONSerialization.data(
-            withJSONObject: [callId, batch, b64, sampleRate, bitrate, skipFrames]
-        ), encoding: .utf8)!
-        let js = "window.audToMp3DecodeBatch(\(jsonArg)); undefined;"
+        var channelErrors: [String] = []
 
-        return try await withCheckedThrowingContinuation { continuation in
-            pendingBatches[key] = BatchCall(continuation)
-            wv.evaluateJavaScript(js) { [weak self] _, error in
-                guard let self, let error else { return }
-                Task { @MainActor in
-                    self.finishBatch(key, result: nil, error: error)
-                }
+        // 通道 A：callAsyncJavaScript
+        do {
+            let value = try await callAsyncWithTimeout(
+                wv: wv,
+                body: "return await window.audToMp3ConvertBatch(arguments.b64, arguments.rate, arguments.bitrate, arguments.skip);",
+                arguments: ["b64": b64, "rate": sampleRate, "bitrate": bitrate, "skip": skipFrames],
+                seconds: 30
+            )
+            if let dict = value as? [String: Any],
+               let mp3B64 = dict["mp3Base64"] as? String,
+               let data = Data(base64Encoded: mp3B64), !data.isEmpty {
+                let duration = (dict["durationMs"] as? NSNumber)?.intValue ?? 0
+                return (duration, data)
             }
-            // 单批仅约 10 秒音频，45 秒无响应视为引擎冻结
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 45 * 1_000_000_000)
-                self.finishBatch(key, result: nil,
-                                 error: EngineError.invalidResponse("第 \(batch + 1) 段解码超时，请保持 App 在前台后重试"))
+            channelErrors.append("通道A返回结构异常")
+        } catch {
+            channelErrors.append("通道A：\(error.localizedDescription)")
+        }
+
+        // 通道 B：启动任务 + 轮询结果
+        do {
+            return try await pollJob(
+                wv: wv,
+                b64: b64,
+                sampleRate: sampleRate,
+                bitrate: bitrate,
+                skipFrames: skipFrames
+            )
+        } catch {
+            channelErrors.append("通道B：\(error.localizedDescription)")
+        }
+
+        throw EngineError.engineUnresponsive(channelErrors.joined(separator: "；"))
+    }
+
+    /// 调用 JS 异步函数并等待结果，带超时保护（真机 JS 挂起时不会无限等待）
+    private func callAsyncWithTimeout(
+        wv: WKWebView,
+        body: String,
+        arguments: [String: Any],
+        seconds: Double
+    ) async throws -> Any {
+        let box = JSResultBox()
+        let task = Task { @MainActor in
+            do {
+                let value = try await wv.callAsyncJavaScript(
+                    body, arguments: arguments, in: nil, contentWorld: .page
+                )
+                box.complete(.success(value))
+            } catch {
+                box.complete(.failure(error))
             }
         }
+        let deadline = Date().addingTimeInterval(seconds)
+        while !box.isDone {
+            if Date() >= deadline {
+                task.cancel()
+                throw EngineError.engineUnresponsive("JS 超过 \(Int(seconds)) 秒未返回")
+            }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return try box.result()
+    }
+
+    /// 通道 B：启动 JS 任务并轮询 window.__fileeJobs
+    private func pollJob(
+        wv: WKWebView,
+        b64: String,
+        sampleRate: Int,
+        bitrate: Int,
+        skipFrames: Int
+    ) async throws -> (durationMs: Int, mp3: Data) {
+        let callId = UUID().uuidString
+        let argsJson = String(data: try JSONSerialization.data(
+            withJSONObject: [callId, b64, sampleRate, bitrate, skipFrames]
+        ), encoding: .utf8)!
+        let callIdJson = String(data: try JSONSerialization.data(withJSONObject: [callId]), encoding: .utf8)!
+        _ = try? await wv.evaluateJavaScript("window.audToMp3Start(\(argsJson)); true;")
+
+        for _ in 0..<150 {   // 150 × 200ms = 30 秒
+            try await Task.sleep(nanoseconds: 200_000_000)
+            guard let polled = try? await wv.evaluateJavaScript("window.audToMp3Poll(\(callIdJson))"),
+                  let text = polled as? String,
+                  let data = text.data(using: .utf8),
+                  let parsed = try? JSONSerialization.jsonObject(with: data),
+                  let obj = parsed as? [String: Any] else { continue }
+            switch obj["status"] as? String ?? "" {
+            case "done":
+                let mp3B64 = obj["mp3Base64"] as? String ?? ""
+                guard let mp3 = Data(base64Encoded: mp3B64), !mp3.isEmpty else {
+                    throw EngineError.invalidResponse("引擎返回的 MP3 数据为空")
+                }
+                return ((obj["durationMs"] as? NSNumber)?.intValue ?? 0, mp3)
+            case "failed":
+                throw EngineError.invalidResponse(obj["error"] as? String ?? "解码失败")
+            default:
+                continue
+            }
+        }
+        throw EngineError.engineUnresponsive("30 秒内未收到引擎结果")
     }
 
     private func finishBatch(
@@ -361,5 +441,29 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
                 break
             }
         }
+    }
+}
+
+/// 跨线程安全地回传 JS 调用结果（callAsyncJavaScript 走后台任务，主线程轮询读取）
+final class JSResultBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Result<Any, Error>?
+
+    func complete(_ result: Result<Any, Error>) {
+        lock.lock(); defer { lock.unlock() }
+        if value == nil { value = result }
+    }
+
+    var isDone: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return value != nil
+    }
+
+    func result() throws -> Any {
+        lock.lock(); defer { lock.unlock() }
+        guard let value else {
+            throw AudToMp3Converter.EngineError.engineUnresponsive("引擎无响应")
+        }
+        return try value.get()
     }
 }

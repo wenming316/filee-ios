@@ -25,6 +25,8 @@ struct ConversionJob: Identifiable, Equatable {
     var status: JobStatus
     var outputURLs: [URL]
     var progress: Double
+    /// 阶段提示文案（如「准备转换引擎…」），优先于百分比显示，避免用户误判卡死
+    var stageText: String?
 
     init(
         id: UUID = UUID(),
@@ -33,7 +35,8 @@ struct ConversionJob: Identifiable, Equatable {
         kind: MediaKind,
         status: JobStatus = .waiting,
         outputURLs: [URL] = [],
-        progress: Double = 0
+        progress: Double = 0,
+        stageText: String? = nil
     ) {
         self.id = id
         self.sourceURL = sourceURL
@@ -43,6 +46,7 @@ struct ConversionJob: Identifiable, Equatable {
         self.status = status
         self.outputURLs = outputURLs
         self.progress = progress
+        self.stageText = stageText
     }
 
     static func == (lhs: ConversionJob, rhs: ConversionJob) -> Bool {

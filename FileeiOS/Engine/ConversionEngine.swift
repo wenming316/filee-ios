@@ -124,29 +124,34 @@ enum ConversionEngine {
         guard !data.isEmpty else {
             throw ConvertError.readFailed(job.sourceURL.lastPathComponent)
         }
-        // 按用户设置的采样率优先，失败时依次尝试微信常见采样率
-        var rates = [settings.audSampleRate, 24000, 16000, 8000]
+        // 按用户设置的采样率优先；仅在「解码失败」类错误时换一个采样率重试（最多 1 次），
+        // 引擎无响应/格式不支持属于确定性错误，重试无意义，直接报错。
+        var rates = [settings.audSampleRate, 24000, 16000]
         var seen = Set<Int>()
         rates = rates.filter { seen.insert($0).inserted }
 
         var lastError: Error?
         var converted: AudToMp3Converter.Converted?
+        var attempt = 0
         for rate in rates {
+            attempt += 1
             do {
                 converted = try await AudToMp3Converter.shared.convert(
                     audData: data, sampleRate: rate, onProgress: onProgress
                 )
                 break
             } catch let err as AudToMp3Converter.EngineError {
-                // 引擎资源缺失或 WASM 未就绪时，换采样率无意义，直接报错
+                // 引擎资源缺失、WASM 未就绪、格式不支持、引擎无响应时，换采样率无意义，直接报错
                 switch err {
-                case .engineNotFound, .engineLoadFailed, .unsupportedFormat:
+                case .engineNotFound, .engineLoadFailed, .unsupportedFormat, .engineUnresponsive:
                     throw err
                 default:
                     lastError = err
+                    if attempt >= 2 { throw err }
                 }
             } catch {
                 lastError = error
+                if attempt >= 2 { throw error }
             }
         }
         guard let converted else {

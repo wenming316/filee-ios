@@ -226,6 +226,61 @@ window.audToMp3DecodeBatch = async function (callId, batch, audBase64, sampleRat
     });
   } catch (e) { fail(e); }
 };
+// ===== 新通信接口（v1.9.7）=====
+// 通道 A：callAsyncJavaScript 直接 await 的返回值接口，无需 messageHandler 回调
+window.audToMp3ConvertBatch = async function (b64, sampleRate = 24000, bitrate = 96, skipFrames = 0) {
+  sampleRate = Number(sampleRate) || 24000;
+  bitrate = Number(bitrate) || 96;
+  skipFrames = Math.max(0, Number(skipFrames) || 0);
+  const raw = base64ToBytes(b64);
+  const { data: pcm, duration } = await decodeWechatAud(raw, sampleRate);
+  const frameSamples = sampleRate / 50;
+  const skipSamples = Math.min(skipFrames * frameSamples, pcm.byteLength / 2);
+  const samples = new Int16Array(pcm.buffer, pcm.byteOffset, pcm.byteLength / 2).subarray(skipSamples);
+  const encoder = new lamejs.Mp3Encoder(1, sampleRate, bitrate);
+  const chunks = [];
+  for (let i = 0; i < samples.length; i += 1152) {
+    const block = encoder.encodeBuffer(samples.subarray(i, Math.min(i + 1152, samples.length)));
+    if (block.length) chunks.push(block);
+  }
+  const tail = encoder.flush();
+  if (tail.length) chunks.push(tail);
+  let total = 0;
+  for (const c of chunks) total += c.length;
+  const mp3 = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) { mp3.set(c, off); off += c.length; }
+  return {
+    mp3Base64: bytesToBase64(mp3),
+    durationMs: Math.max(0, duration - skipFrames * 20),
+    sampleRate: sampleRate
+  };
+};
+
+// 通道 B：轮询备选——结果写入 window.__fileeJobs，宿主用 evaluateJavaScript 轮询
+window.__fileeJobs = window.__fileeJobs || {};
+window.audToMp3Start = function (callId, b64, sampleRate = 24000, bitrate = 96, skipFrames = 0) {
+  const job = { status: 'running', error: '', mp3Base64: '', durationMs: 0 };
+  window.__fileeJobs[callId] = job;
+  window.audToMp3ConvertBatch(b64, sampleRate, bitrate, skipFrames).then(function (r) {
+    job.status = 'done';
+    job.mp3Base64 = r.mp3Base64;
+    job.durationMs = r.durationMs;
+  }).catch(function (e) {
+    job.status = 'failed';
+    job.error = String((e && e.message) || e || '解码失败');
+  });
+  return true;
+};
+window.audToMp3Poll = function (callId) {
+  const job = window.__fileeJobs[callId];
+  if (!job) return JSON.stringify({ status: 'missing', error: '', mp3Base64: '', durationMs: 0 });
+  return JSON.stringify({
+    status: job.status, error: job.error,
+    mp3Base64: job.mp3Base64, durationMs: job.durationMs
+  });
+};
+
 // 预热：脚本加载后立即异步编译 WASM，编译完成才置 ENGINE_READY。
 // 注意 ENGINE_READY 不能在脚本末尾同步置位——那只说明脚本加载完，
 // iOS WKWebView 上首次 decode 时才编译 WASM，若此时页面进程被暂停会卡死调用方。

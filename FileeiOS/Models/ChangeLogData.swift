@@ -14,6 +14,13 @@ enum ChangeLogData {
 
     /// 全部版本记录（新 → 旧）
     static let releases: [Release] = [
+        Release(version: "1.9.7", date: "2026-12-30", title: "重做 JS 通信通道，彻底解决转换卡 0%", changes: [
+            "弃用不可靠的 WKScriptMessageHandler 回调通道：真机上 postMessage 结果始终收不到，导致一直停在「转换中 0%」",
+            "改用系统原生 callAsyncJavaScript（WebKit 内部 await JS Promise）作为主通道，失败时自动降级为 evaluateJavaScript 启动任务 + 轮询结果的双通道机制",
+            "所有通道均设 30 秒硬超时，无论成功失败最迟 30 秒给出明确结论，不会再无限等待",
+            "格式不支持、引擎无响应等确定性错误不再重复切换采样率重试，最多重试 1 次并直接显示原因",
+            "队列行新增阶段提示「准备转换引擎…」，转换过程中不再只有 0% 让人误判卡死"
+        ]),
         Release(version: "1.9.6", date: "2026-12-30", title: "彻底修复 silk.wasm URL 解析失败导致的转码失败", changes: [
             "定位从首个版本至今的真正根因：Emscripten 在使用内联 WASM 前会先执行 new URL(\"silk.wasm\", location.href)，而 loadHTMLString(baseURL: nil) 下 location.href 为 about:blank，URL 解析直接抛异常",
             "为 silk-wasm 配置 locateFile 返回合法的 https://localhost/silk.wasm 并移除 new URL(location.href) 调用；WASM 二进制仍全部内联使用，全程零网络请求",

@@ -59,7 +59,11 @@ struct JobRowView: View {
         case .waiting:
             Text("待转换").font(.caption2).foregroundStyle(.secondary)
         case .converting:
-            Text("转换中 \(Int(job.progress * 100))%").font(.caption2).foregroundStyle(accent)
+            if let stage = job.stageText, !stage.isEmpty {
+                Text(stage).font(.caption2).foregroundStyle(accent)
+            } else {
+                Text("转换中 \(Int(job.progress * 100))%").font(.caption2).foregroundStyle(accent)
+            }
         case .done:
             Label("完成", systemImage: "checkmark.circle.fill")
                 .font(.caption2).foregroundStyle(.green)
