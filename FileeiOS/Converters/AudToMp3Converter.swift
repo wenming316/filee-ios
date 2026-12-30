@@ -143,6 +143,19 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
         return webView
     }
 
+    /// 等待 OPUS 预热完成；失败时立即给出具体错误，避免主通道出现无法诊断的泛化异常。
+    private func ensureOpusReady(_ wv: WKWebView) async throws {
+        for _ in 0..<150 {   // 150 × 100ms = 15 秒
+            if let error = (try? await wv.evaluateJavaScript("window.OPUS_ERROR")) as? String, !error.isEmpty {
+                throw EngineError.engineLoadFailed("OPUS 解码器初始化失败：\(error)")
+            }
+            let ready = (try? await wv.evaluateJavaScript("window.OPUS_READY === true")) as? Bool ?? false
+            if ready { return }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        throw EngineError.engineLoadFailed("OPUS 解码器未在 15 秒内就绪，请保持 App 在前台后重试")
+    }
+
     /// 把离屏 WKWebView 挂到 keyWindow，保证页面进程活跃（JS/WASM 异步任务不被冻结）
     private static func attachToWindow(_ wv: WKWebView) {
         guard wv.superview == nil else { return }
@@ -174,6 +187,8 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
         // OPUS 语音（#!OPUS_RAW_V1）：采样率/声道在文件头，整文件一次性解码，
         // 引擎侧按文件头采样率转码，这里传的 sampleRate 仅作兜底。
         if audData.starts(with: Self.opusRawMagic) {
+            // OPUS 引擎在 HTML 加载时预热；解码前等待一次结果，避免预热中的并发初始化竞争。
+            try await ensureOpusReady(wv)
             let result = try await runBatch(
                 wv: wv, batchData: audData, sampleRate: sampleRate, bitrate: bitrate, skipFrames: 0
             )
@@ -324,19 +339,28 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
         do {
             let value = try await callAsyncWithTimeout(
                 wv: wv,
-                body: "return await window.audToMp3ConvertBatch(arguments.b64, arguments.rate, arguments.bitrate, arguments.skip);",
+                body: "return await window.audToMp3ConvertBatchSafe(arguments.b64, arguments.rate, arguments.bitrate, arguments.skip);",
                 arguments: ["b64": b64, "rate": sampleRate, "bitrate": bitrate, "skip": skipFrames],
                 seconds: 30
             )
-            if let dict = value as? [String: Any],
-               let mp3B64 = dict["mp3Base64"] as? String,
-               let data = Data(base64Encoded: mp3B64), !data.isEmpty {
-                let duration = (dict["durationMs"] as? NSNumber)?.intValue ?? 0
-                return (duration, data)
+            if let dict = value as? [String: Any] {
+                // 安全通道把 JS 异常作为普通对象返回，真机上必须读取 error 才能看到真实根因。
+                if let ok = dict["ok"] as? NSNumber, ok.boolValue {
+                    if let mp3B64 = dict["mp3Base64"] as? String,
+                       let data = Data(base64Encoded: mp3B64), !data.isEmpty {
+                        let duration = (dict["durationMs"] as? NSNumber)?.intValue ?? 0
+                        return (duration, data)
+                    }
+                    channelErrors.append("通道A返回空 MP3")
+                } else {
+                    let message = dict["error"] as? String ?? "未知 JS 异常"
+                    channelErrors.append("通道A：\(message)")
+                }
+            } else {
+                channelErrors.append("通道A返回结构异常")
             }
-            channelErrors.append("通道A返回结构异常")
         } catch {
-            channelErrors.append("通道A：\(error.localizedDescription)")
+            channelErrors.append("通道A：\(Self.describeError(error))")
         }
 
         // 通道 B：启动任务 + 轮询结果
@@ -349,10 +373,38 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
                 skipFrames: skipFrames
             )
         } catch {
-            channelErrors.append("通道B：\(error.localizedDescription)")
+            channelErrors.append("通道B：\(Self.describeError(error))")
         }
 
-        throw EngineError.engineUnresponsive(channelErrors.joined(separator: "；"))
+        let combined = channelErrors.joined(separator: "；")
+        let hasDetailedFailure = channelErrors.contains { message in
+            !message.contains("超时") && !message.contains("无响应") && !message.contains("JavaScript exception")
+        }
+        if hasDetailedFailure {
+            throw EngineError.invalidResponse(combined)
+        }
+        throw EngineError.engineUnresponsive(combined)
+    }
+
+    /// 尽可能提取 WKWebView 返回的真实 JavaScript 异常信息。
+    private static func describeError(_ error: Error) -> String {
+        let ns = error as NSError
+        var details: [String] = []
+        if let message = ns.userInfo["WKJavaScriptExceptionMessage"] as? String, !message.isEmpty {
+            details.append(message)
+            if let line = ns.userInfo["WKJavaScriptExceptionLineNumber"] as? NSNumber {
+                details.append("第 \(line.intValue) 行")
+            }
+            if let column = ns.userInfo["WKJavaScriptExceptionColumnNumber"] as? NSNumber {
+                details.append("第 \(column.intValue) 列")
+            }
+            if let source = ns.userInfo["WKJavaScriptExceptionSourceURL"] as? String, !source.isEmpty {
+                details.append(source)
+            }
+            return details.joined(separator: "，")
+        }
+        let description = ns.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        return description.isEmpty ? "未知错误" : description
     }
 
     /// 调用 JS 异步函数并等待结果，带超时保护（真机 JS 挂起时不会无限等待）
@@ -393,33 +445,58 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
         skipFrames: Int
     ) async throws -> (durationMs: Int, mp3: Data) {
         let callId = UUID().uuidString
-        let argsJson = String(data: try JSONSerialization.data(
-            withJSONObject: [callId, b64, sampleRate, bitrate, skipFrames]
-        ), encoding: .utf8)!
-        let callIdJson = String(data: try JSONSerialization.data(withJSONObject: [callId]), encoding: .utf8)!
-        _ = try? await wv.evaluateJavaScript("window.audToMp3Start(\(argsJson)); true;")
+        func jsonString(_ value: Any) -> String {
+            // 必须逐个编码后展开成逗号分隔参数；整包成数组会把 JS 调用变成单参数，导致任务永远无法被查到。
+            String(data: try! JSONSerialization.data(withJSONObject: value), encoding: .utf8)!
+        }
+        let argsJson = [
+            jsonString(callId),
+            jsonString(b64),
+            jsonString(sampleRate),
+            jsonString(bitrate),
+            jsonString(skipFrames)
+        ].joined(separator: ",")
+        let callIdJson = jsonString(callId)
+        guard let started = try? await wv.evaluateJavaScript("window.audToMp3Start(\(argsJson)); true;"),
+              (started as? NSNumber)?.boolValue == true else {
+            throw EngineError.invalidResponse("无法启动转码任务")
+        }
 
+        var lastPollError = ""
         for _ in 0..<150 {   // 150 × 200ms = 30 秒
             try await Task.sleep(nanoseconds: 200_000_000)
-            guard let polled = try? await wv.evaluateJavaScript("window.audToMp3Poll(\(callIdJson))"),
-                  let text = polled as? String,
-                  let data = text.data(using: .utf8),
-                  let parsed = try? JSONSerialization.jsonObject(with: data),
-                  let obj = parsed as? [String: Any] else { continue }
-            switch obj["status"] as? String ?? "" {
-            case "done":
-                let mp3B64 = obj["mp3Base64"] as? String ?? ""
-                guard let mp3 = Data(base64Encoded: mp3B64), !mp3.isEmpty else {
-                    throw EngineError.invalidResponse("引擎返回的 MP3 数据为空")
+            do {
+                guard let polled = try await wv.evaluateJavaScript("window.audToMp3Poll(\(callIdJson))"),
+                      let text = polled as? String,
+                      let data = text.data(using: .utf8),
+                      let parsed = try? JSONSerialization.jsonObject(with: data),
+                      let obj = parsed as? [String: Any] else {
+                    lastPollError = "轮询返回结构异常"
+                    continue
                 }
-                return ((obj["durationMs"] as? NSNumber)?.intValue ?? 0, mp3)
-            case "failed":
-                throw EngineError.invalidResponse(obj["error"] as? String ?? "解码失败")
-            default:
+                switch obj["status"] as? String ?? "" {
+                case "done":
+                    let mp3B64 = obj["mp3Base64"] as? String ?? ""
+                    guard let mp3 = Data(base64Encoded: mp3B64), !mp3.isEmpty else {
+                        throw EngineError.invalidResponse("引擎返回的 MP3 数据为空")
+                    }
+                    return ((obj["durationMs"] as? NSNumber)?.intValue ?? 0, mp3)
+                case "failed":
+                    throw EngineError.invalidResponse(obj["error"] as? String ?? "解码失败")
+                default:
+                    continue
+                }
+            } catch let error as EngineError {
+                throw error
+            } catch {
+                lastPollError = Self.describeError(error)
                 continue
             }
         }
-        throw EngineError.engineUnresponsive("30 秒内未收到引擎结果")
+        if lastPollError.isEmpty {
+            throw EngineError.engineUnresponsive("30 秒内未收到引擎结果")
+        }
+        throw EngineError.invalidResponse("轮询失败：\(lastPollError)")
     }
 
     private func finishBatch(

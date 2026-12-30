@@ -14,6 +14,12 @@ enum ChangeLogData {
 
     /// 全部版本记录（新 → 旧）
     static let releases: [Release] = [
+        Release(version: "1.9.9", date: "2026-12-30", title: "彻底修复 OPUS 语音真机转码异常", changes: [
+            "微信 OPUS 语音改用纯 Base64 的 libopus WASM 直接解码，不再使用含特殊控制字符的第三方内嵌脚本，消除 WebKit 解析差异导致的真机异常",
+            "修复备用通道参数误传为数组的问题，此前会永远轮询不到任务并虚报「30 秒无响应」",
+            "新增安全结果通道，JS 异常会把真实原因、帧号、采样率、声道与文件头信息直接显示出来，不再只显示泛化的 A JavaScript exception occurred",
+            "兼容保留字节非 0 的 OPUS 容器变体，并完整回归 8000~48000Hz 单声道/双声道与 SILK 旧样本"
+        ]),
         Release(version: "1.9.8", date: "2026-12-30", title: "新增微信 OPUS 语音转 MP3", changes: [
             "微信语音出现第二种封装 #!OPUS_RAW_V1（文件头不是 SILK_V3），此前会提示「无法识别 SILK v3 语音帧」",
             "内置 libopus WASM 解码器（wasm-audio-decoders/opus-decoder），采样率与声道数从文件头自动读取，无需手动设置采样率",
