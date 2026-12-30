@@ -46,7 +46,8 @@ func evalSync(_ js: String) -> Any? {
 }
 
 func jsonLiteral(_ value: Any) -> String {
-    String(data: try! JSONSerialization.data(withJSONObject: value), encoding: .utf8)!
+    // macOS Foundation 默认不允许顶层标量，需要显式 .fragmentsAllowed。
+    String(data: try! JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed]), encoding: .utf8)!
 }
 
 // 等待 SILK/OPUS 两个 WASM 预热完成。
