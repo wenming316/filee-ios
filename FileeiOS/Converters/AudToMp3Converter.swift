@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import WebKit
 
 // MARK: - 微信 .aud (SILK v3) → MP3 离线转码引擎封装（流式分批）
@@ -97,11 +98,18 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
                 throw EngineError.engineNotFound
             }
             let html = try String(contentsOfFile: path, encoding: .utf8)
-            let wv = WKWebView(frame: .zero)
+            let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
             wv.configuration.userContentController.add(self, name: Self.bridgeName)
             wv.loadHTMLString(html, baseURL: nil)
-            // 内联 WASM 约 380 KB，低速设备解码需要时间，最多等待 15 秒
+            // 关键：WKWebView 不在视图层级时，iOS 会暂停其页面进程，
+            // 异步任务（WASM 编译、messageHandler 回传）全部冻结，转换会永远卡住。
+            // 因此必须挂到 keyWindow 上（1x1、几乎透明、不可交互）保持活跃。
+            Self.attachToWindow(wv)
+            // WASM 预热是异步编译，最多等待 15 秒；失败时回传具体错误
             for _ in 0..<150 {
+                if let err = (try? await wv.evaluateJavaScript("window.ENGINE_ERROR")) as? String, !err.isEmpty {
+                    throw EngineError.engineLoadFailed(err)
+                }
                 let ready = (try? await wv.evaluateJavaScript("window.ENGINE_READY === true")) as? Bool ?? false
                 if ready {
                     self.webView = wv
@@ -120,6 +128,20 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
         }
         guard let webView else { throw EngineError.engineLoadFailed("WebView 未就绪") }
         return webView
+    }
+
+    /// 把离屏 WKWebView 挂到 keyWindow，保证页面进程活跃（JS/WASM 异步任务不被冻结）
+    private static func attachToWindow(_ wv: WKWebView) {
+        guard wv.superview == nil else { return }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let window = scenes.flatMap { $0.windows }.first { $0.isKeyWindow }
+            ?? scenes.first?.windows.first
+        guard let window else { return }
+        wv.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+        wv.alpha = 0.01
+        wv.isUserInteractionEnabled = false
+        wv.isOpaque = true
+        window.addSubview(wv)
     }
 
     /// 将微信 .aud（SILK v3）按帧分批转成 MP3
@@ -279,11 +301,11 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
                     self.finishBatch(key, result: nil, error: error)
                 }
             }
-            // 单批仅约 10 秒音频，90 秒无响应视为引擎卡死
+            // 单批仅约 10 秒音频，45 秒无响应视为引擎冻结
             Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 90 * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: 45 * 1_000_000_000)
                 self.finishBatch(key, result: nil,
-                                 error: EngineError.invalidResponse("第 \(batch + 1) 段解码超时，请重试或切换采样率"))
+                                 error: EngineError.invalidResponse("第 \(batch + 1) 段解码超时，请保持 App 在前台后重试"))
             }
         }
     }

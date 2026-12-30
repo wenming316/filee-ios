@@ -226,6 +226,18 @@ window.audToMp3DecodeBatch = async function (callId, batch, audBase64, sampleRat
     });
   } catch (e) { fail(e); }
 };
-window.ENGINE_READY = true;
+// 预热：脚本加载后立即异步编译 WASM，编译完成才置 ENGINE_READY。
+// 注意 ENGINE_READY 不能在脚本末尾同步置位——那只说明脚本加载完，
+// iOS WKWebView 上首次 decode 时才编译 WASM，若此时页面进程被暂停会卡死调用方。
+window.ENGINE_READY = false;
+window.ENGINE_ERROR = null;
+(async () => {
+  try {
+    await silk_default();
+    window.ENGINE_READY = true;
+  } catch (e) {
+    window.ENGINE_ERROR = String((e && e.message) || e || 'WASM 初始化失败');
+  }
+})();
 </script>
 </body></html>
