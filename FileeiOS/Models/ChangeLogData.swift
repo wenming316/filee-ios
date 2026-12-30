@@ -14,6 +14,12 @@ enum ChangeLogData {
 
     /// 全部版本记录（新 → 旧）
     static let releases: [Release] = [
+        Release(version: "1.9.8", date: "2026-12-30", title: "新增微信 OPUS 语音转 MP3", changes: [
+            "微信语音出现第二种封装 #!OPUS_RAW_V1（文件头不是 SILK_V3），此前会提示「无法识别 SILK v3 语音帧」",
+            "内置 libopus WASM 解码器（wasm-audio-decoders/opus-decoder），采样率与声道数从文件头自动读取，无需手动设置采样率",
+            "支持 8000 / 12000 / 16000 / 24000 / 48000 Hz 单双声道，按 2 字节小端帧长切分并处理丢包隐藏帧",
+            "OPUS 语音整文件一次解码转码，仍走与 SILK 相同的双通道通信与 30 秒超时保护，全程本地离线"
+        ]),
         Release(version: "1.9.7", date: "2026-12-30", title: "重做 JS 通信通道，彻底解决转换卡 0%", changes: [
             "弃用不可靠的 WKScriptMessageHandler 回调通道：真机上 postMessage 结果始终收不到，导致一直停在「转换中 0%」",
             "改用系统原生 callAsyncJavaScript（WebKit 内部 await JS Promise）作为主通道，失败时自动降级为 evaluateJavaScript 启动任务 + 轮询结果的双通道机制",

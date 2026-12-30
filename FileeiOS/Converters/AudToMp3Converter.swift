@@ -2,11 +2,14 @@ import Foundation
 import UIKit
 import WebKit
 
-// MARK: - 微信 .aud (SILK v3) → MP3 离线转码引擎封装（流式分批）
+// MARK: - 微信 .aud (SILK v3 / OPUS) → MP3 离线转码引擎封装（流式分批）
 //
 // 来源：资料库「你的 iOS 工程」中的 AudToMp3Converter.swift + AudToMp3Engine.html
 // 集成：AudToMp3Engine.html 已放入 App Bundle（Copy Bundle Resources），
 //       WKWebView 以 loadHTMLString 加载内联 JS/WASM，全程离线，不申请网络权限。
+// 支持两种微信语音封装：
+//   - #!SILK_V3（silk-wasm 解码）：Swift 侧按帧分批、重叠，逐批转码。
+//   - #!OPUS_RAW_V1（libopus WASM 解码）：采样率/声道在文件头，整文件一次解码。
 //
 // 通信方式：window.audToMp3Base64 / audToMp3Native 是 async 函数，返回 Promise；
 //       WKWebView.evaluateJavaScript 无法序列化 Promise，因此统一调用
@@ -76,6 +79,10 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
     private static let batchFrames = 500     // 每批 500 帧 × 20ms = 10 秒音频
     private static let overlapFrames = 8     // 批间重叠 8 帧（160ms）平滑解码器状态
     private static let bridgeName = "audToMp3Bridge"
+
+    // 微信 .aud 的另一种封装：#!OPUS_RAW_V1（libopus），采样率/声道在 16 字节头里
+    private static let opusRawMagic = Data("#!OPUS_RAW_V1".utf8)
+    private static let opusRates: [Int] = [8000, 12000, 16000, 24000, 48000]
 
     static let shared = AudToMp3Converter()
     private var webView: WKWebView?
@@ -150,10 +157,10 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
         window.addSubview(wv)
     }
 
-    /// 将微信 .aud（SILK v3）按帧分批转成 MP3
+    /// 将微信 .aud（SILK v3 / OPUS_RAW_V1）转成 MP3
     /// - Parameters:
     ///   - audData: .aud 文件的原始二进制
-    ///   - sampleRate: 采样率，iPhone 微信语音通常为 24000；声音变调时可试 16000 / 8000
+    ///   - sampleRate: SILK 采样率，iPhone 微信语音通常为 24000；OPUS 以文件头为准，此参数仅兜底
     ///   - bitrate: MP3 码率，默认 96 kbps
     ///   - onProgress: 逐批进度回调（0...1）
     func convert(
@@ -163,6 +170,21 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
         onProgress: ((Double) -> Void)? = nil
     ) async throws -> Converted {
         let wv = try await prepare()
+
+        // OPUS 语音（#!OPUS_RAW_V1）：采样率/声道在文件头，整文件一次性解码，
+        // 引擎侧按文件头采样率转码，这里传的 sampleRate 仅作兜底。
+        if audData.starts(with: Self.opusRawMagic) {
+            let result = try await runBatch(
+                wv: wv, batchData: audData, sampleRate: sampleRate, bitrate: bitrate, skipFrames: 0
+            )
+            onProgress?(1.0)
+            return Converted(
+                mp3Data: result.mp3,
+                durationMs: result.durationMs,
+                sampleRate: Self.opusSampleRate(audData)
+            )
+        }
+
         let (frames, header) = try Self.parseSilkFrames(audData)
         let plan = Self.makePlan(frameCount: frames.count)
 
@@ -198,6 +220,13 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
     }
 
     // MARK: - SILK v3 帧切分
+
+    /// 从 #!OPUS_RAW_V1 的 16 字节头读取采样率（字节 13 为采样率索引）
+    private static func opusSampleRate(_ data: Data) -> Int {
+        guard data.count > 13 else { return 24000 }
+        let idx = Int(data[data.startIndex + 13])
+        return (idx >= 0 && idx < opusRates.count) ? opusRates[idx] : 24000
+    }
 
     /// 解析微信 .aud 中的 SILK v3 帧边界。
     /// 兼容四类常见变体：
