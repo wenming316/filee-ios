@@ -153,7 +153,10 @@ enum CamScannerPDFConverter {
         _ urls: [String],
         onProgress: (Int, Int) -> Void
     ) async throws -> [(Int, Data)] {
-        try await withTaskGroup(of: (Int, Data?).self) { group in
+        // 注意：子任务闭包用 try? 不抛错，因此 withTaskGroup 选择 non-throwing 重载，
+        // body 内不能直接 throw——失败校验放到 group 外处理，否则编译器报 invalid conversion。
+        var failed: [Int] = []
+        let pages: [Int: Data] = try await withTaskGroup(of: (Int, Data?).self) { group in
             for (index, string) in urls.enumerated() {
                 guard let url = URL(string: string) else { continue }
                 group.addTask {
@@ -170,19 +173,20 @@ enum CamScannerPDFConverter {
                     return (index, data)
                 }
             }
-            var pages: [Int: Data] = [:]
+            var result: [Int: Data] = [:]
             var completed = 0
             for await (index, data) in group {
                 completed += 1
-                if let data { pages[index] = data }
+                if let data { result[index] = data }
                 onProgress(completed, urls.count)
             }
-            let failed = urls.indices.filter { pages[$0] == nil }.map { $0 + 1 }
-            guard failed.isEmpty else { throw ConvertError.pageDownloadFailed(failed) }
-            return urls.indices.compactMap { index in
-                guard let data = pages[index] else { return nil }
-                return (index, data)
-            }
+            return result
+        }
+        failed = urls.indices.filter { pages[$0] == nil }.map { $0 + 1 }
+        guard failed.isEmpty else { throw ConvertError.pageDownloadFailed(failed) }
+        return urls.indices.compactMap { index in
+            guard let data = pages[index] else { return nil }
+            return (index, data)
         }
     }
 
