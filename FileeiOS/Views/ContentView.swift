@@ -18,6 +18,8 @@ struct ContentView: View {
     @State private var showChangeLog = false
     @State private var showWeChatInput = false
     @State private var weChatLink = ""
+    @State private var showCamScannerInput = false
+    @State private var camScannerLink = ""
     /// v1.8.3：true 时走「提取文章全部图片 -> 逐页合成 PDF」，否则走正文 HTML 排版 PDF
     @State private var weChatImagesOnly = false
 
@@ -84,6 +86,20 @@ struct ContentView: View {
                 } else {
                     Text("自动识别是图文混排还是纯图片教程，选用最合适的转换方式；完成后会提示实际采用的模式。也可点「微信多图转 PDF」强制按原图逐页合成。")
                 }
+            }
+            .alert("扫描全能王链接转 PDF", isPresented: $showCamScannerInput) {
+                TextField("粘贴 camscanner.com 分享链接", text: $camScannerLink)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.URL)
+                    .autocorrectionDisabled()
+                Button("取消", role: .cancel) { camScannerLink = "" }
+                Button("转换") {
+                    let link = camScannerLink
+                    camScannerLink = ""
+                    Task { await vm.importCamScanner(link) }
+                }
+            } message: {
+                Text("自动提取分享文档的全部原始扫描页，按原顺序逐页合成 PDF；不会包含网页按钮或广告。")
             }
             // 关键：真机 iPhone 上 SwiftUI .fileImporter 的"打开"按钮会置灰、无法选中文件。
             // 改用 UIKit 原生 UIDocumentPickerViewController（DocumentPicker）稳定可用。
@@ -382,6 +398,15 @@ struct ContentView: View {
             .buttonStyle(.bordered)
             .disabled(vm.fetchProgress != nil)
 
+            Button {
+                showCamScannerInput = true
+            } label: {
+                Label("扫描全能王链接转 PDF", systemImage: "doc.viewfinder")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(vm.fetchProgress != nil)
+
             // v1.6.3：显式检查外部文件入口。"用其他应用打开"传的文件由系统落盘到
             // Documents/Inbox，点此按钮主动扫描导入；同时兼容剪贴板文章链接。
             Button {
@@ -396,7 +421,7 @@ struct ContentView: View {
             if let progress = vm.fetchProgress {
                 VStack(spacing: 6) {
                     ProgressView(value: progress)
-                    Text("正在抓取文章与图片… \(Int(progress * 100))%")
+                    Text("正在抓取链接与原始图片… \(Int(progress * 100))%")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }

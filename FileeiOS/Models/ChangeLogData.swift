@@ -14,6 +14,12 @@ enum ChangeLogData {
 
     /// 全部版本记录（新 → 旧）
     static let releases: [Release] = [
+        Release(version: "1.9.11", date: "2026-12-31", title: "修复 Base64 异常 + 新增扫描全能王链接转 PDF", changes: [
+            "修复真机转码报 Base64 InvalidCharacterError 的问题：引擎内所有 Base64 编解码改为纯 JavaScript 字节实现，不再调用 WebKit 内置 atob/btoa，彻底规避部分 iOS WebKit 对大字符串/特殊字符抛 InvalidCharacterError",
+            "WASM 二进制与文件数据的 Base64 解码同样改为纯字节实现，编解码链路全离线、全兼容",
+            "macOS WebKit 回归脚本新增禁用 atob/btoa 验证：运行前将两者覆盖为抛异常，连续 10 轮转码仍全部通过",
+            "新增功能：粘贴扫描全能王（CamScanner）分享链接，自动解析全部扫描页原图并合成 PDF，本地离线完成"
+        ]),
         Release(version: "1.9.10", date: "2026-12-31", title: "彻底修复转换时 App 闪退", changes: [
             "修复备用通信通道把顶层字符串/数字传给 JSONSerialization 时使用 try! 导致 App 直接闪退的问题，并允许顶层标量编码、改为可恢复错误处理",
             "引擎已返回明确转码错误时立即上报，不再无意义地启动备用通道重复解码，避免内存峰值翻倍",

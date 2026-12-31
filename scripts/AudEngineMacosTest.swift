@@ -85,6 +85,15 @@ guard opusReady else {
     exit(1)
 }
 
+// 回归 v1.9.11：把 atob/btoa 覆盖为抛异常，证明引擎已完全不依赖 WebKit 内置 Base64。
+_ = evalSync("""
+(atob = function() { throw new Error("atob is banned"); }, btoa = function() { throw new Error("btoa is banned"); }, true);
+""")
+if (evalSync("typeof atob === 'function' && typeof btoa === 'function'") as? Bool) != true {
+    print("atob/btoa 覆盖失败")
+    exit(1)
+}
+
 // 走备用轮询通道，直接覆盖真机曾出错的参数展开和 __fileeJobs 查询。
 // 连续多轮可同时暴露 OPUS 解码器 alloc/free 不配对造成的 WASM 堆损坏。
 func pollConvert() -> (bytes: Int, duration: Int)? {

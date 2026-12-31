@@ -186,6 +186,37 @@ final class ConversionViewModel: ObservableObject {
         }
     }
 
+    /// 扫描全能王分享链接：提取全部原始扫描页并直接合成 PDF。
+    func importCamScanner(_ link: String) async {
+        guard !link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            toast = "请先粘贴扫描全能王分享链接"
+            return
+        }
+        let key = "camscanner:" + link
+        if let last = recentlyHandled[key], Date().timeIntervalSince(last) < 10 { return }
+        recentlyHandled[key] = Date()
+        fetchProgress = 0
+        externalFiles.updateNotice(.fetching)
+        do {
+            let outputURL = try await CamScannerPDFConverter.convert(urlString: link) { [weak self] progress in
+                Task { @MainActor in self?.fetchProgress = progress }
+            }
+            fetchProgress = nil
+            let pdfFormat = Formats.target(ext: "pdf") ?? Formats.documentTargets[0]
+            jobs.append(ConversionJob(
+                sourceURL: outputURL, target: pdfFormat, kind: .pdf,
+                status: .done, outputURLs: [outputURL], progress: 1
+            ))
+            let title = outputURL.deletingPathExtension().lastPathComponent
+            externalFiles.updateNotice(.imported(title: title, count: jobs.count))
+            toast = "已提取全部扫描页并合成 PDF：\(title)"
+        } catch {
+            fetchProgress = nil
+            externalFiles.updateNotice(.failed(error.localizedDescription))
+            toast = error.localizedDescription
+        }
+    }
+
     /// 重试最近一次外部分享（保留原始 URL）
     func retryLastExternal() async {
         guard !lastExternalURLs.isEmpty else {
@@ -224,7 +255,11 @@ final class ConversionViewModel: ObservableObject {
             lastExternalURLs = webLinks.compactMap(URL.init(string:)) + fileURLs
         }
         for link in webLinks {
-            await importWeChatArticle(link)
+            if CamScannerPDFConverter.supports(URL(string: link)) {
+                await importCamScanner(link)
+            } else {
+                await importWeChatArticle(link)
+            }
         }
         if !fileURLs.isEmpty {
             importExternalFiles(fileURLs)
