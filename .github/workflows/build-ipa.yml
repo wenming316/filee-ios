@@ -45,6 +45,12 @@ jobs:
       - name: WebKit OPUS engine regression (macOS)
         # 必须在真实 WebKit 中验证，Node/Chromium 不能覆盖 iPhone 的 HTML/WASM 解析差异。
         run: |
+          # 生产代码不能用 try! 编码 JSON 顶层标量；备用通道启动失败必须可恢复，不能闪退。
+          if grep -n 'try!.*JSONSerialization' FileeiOS/Converters/AudToMp3Converter.swift; then
+            echo "::error::AudToMp3Converter 仍含会闪退的 JSON try!"
+            exit 1
+          fi
+          grep -q 'options: \[.fragmentsAllowed\]' FileeiOS/Converters/AudToMp3Converter.swift
           swiftc -O scripts/AudEngineMacosTest.swift -framework Cocoa -framework WebKit -o /tmp/aud-engine-test
           /tmp/aud-engine-test FileeiOS/Resources/AudToMp3Engine.html Tests/Fixtures/opus_raw_v1_48k_64k.aud
 

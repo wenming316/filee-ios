@@ -86,46 +86,61 @@ guard opusReady else {
 }
 
 // 走备用轮询通道，直接覆盖真机曾出错的参数展开和 __fileeJobs 查询。
-let callId = UUID().uuidString
-let arguments = [
-    jsonLiteral(callId),
-    jsonLiteral(audBase64),
-    jsonLiteral(48000),
-    jsonLiteral(96),
-    jsonLiteral(0)
-].joined(separator: ",")
-guard (evalSync("window.audToMp3Start(\(arguments)); true;") as? NSNumber)?.boolValue == true else {
-    print("无法启动 OPUS 转码任务")
-    exit(1)
+// 连续多轮可同时暴露 OPUS 解码器 alloc/free 不配对造成的 WASM 堆损坏。
+func pollConvert() -> (bytes: Int, duration: Int)? {
+    let callId = UUID().uuidString
+    let arguments = [
+        jsonLiteral(callId),
+        jsonLiteral(audBase64),
+        jsonLiteral(48000),
+        jsonLiteral(96),
+        jsonLiteral(0)
+    ].joined(separator: ",")
+    guard (evalSync("window.audToMp3Start(\(arguments)); true;") as? NSNumber)?.boolValue == true else {
+        print("无法启动 OPUS 转码任务")
+        return nil
+    }
+    let callIdJson = jsonLiteral(callId)
+    for _ in 0..<150 {
+        guard let text = evalSync("window.audToMp3Poll(\(callIdJson))") as? String,
+              let data = text.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            usleep(200_000)
+            continue
+        }
+        let status = obj["status"] as? String ?? ""
+        if status == "done" {
+            guard let mp3Base64 = obj["mp3Base64"] as? String,
+                  let mp3 = Data(base64Encoded: mp3Base64),
+                  mp3.count > 128 else {
+                print("OPUS 轮询返回的 MP3 无效")
+                return nil
+            }
+            return (mp3.count, (obj["durationMs"] as? NSNumber)?.intValue ?? 0)
+        }
+        if status == "failed" {
+            print("OPUS 转码失败：\(obj["error"] as? String ?? "未知错误")")
+            return nil
+        }
+        usleep(200_000)
+    }
+    print("OPUS 轮询超时")
+    return nil
 }
 
-var result: [String: Any]?
-for _ in 0..<150 {
-    let callIdJson = jsonLiteral(callId)
-    guard let text = evalSync("window.audToMp3Poll(\(callIdJson))") as? String,
-          let data = text.data(using: .utf8),
-          let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-        usleep(200_000)
-        continue
-    }
-    let status = obj["status"] as? String ?? ""
-    if status == "done" {
-        result = obj
-        break
-    }
-    if status == "failed" {
-        print("OPUS 转码失败：\(obj["error"] as? String ?? "未知错误")")
+var expectedBytes = 0
+for round in 1...10 {
+    guard let result = pollConvert() else {
+        print("OPUS 第 \(round) 轮失败")
         exit(1)
     }
-    usleep(200_000)
+    if round == 1 {
+        expectedBytes = result.bytes
+        print("WebKit OPUS E2E OK：MP3 \(result.bytes) bytes，duration \(result.duration) ms")
+    } else if result.bytes != expectedBytes {
+        print("OPUS 第 \(round) 轮输出不稳定：\(result.bytes) != \(expectedBytes)")
+        exit(1)
+    }
 }
-guard let result,
-      let mp3Base64 = result["mp3Base64"] as? String,
-      let mp3 = Data(base64Encoded: mp3Base64),
-      mp3.count > 128 else {
-    print("OPUS 轮询未得到有效 MP3")
-    exit(1)
-}
-let duration = (result["durationMs"] as? NSNumber)?.intValue ?? 0
-print("WebKit OPUS E2E OK：MP3 \(mp3.count) bytes，duration \(duration) ms，head \(mp3.prefix(4).map { String(format: "%02x", $0) }.joined())")
+print("WebKit OPUS 连续 10 轮通过：每次 \(expectedBytes) bytes")
 exit(0)

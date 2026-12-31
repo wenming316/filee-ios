@@ -950,8 +950,8 @@ bitsperframe:             %d
       if (!this.exports) return;
       if (this.timer !== null) { clearTimeout(this.timer); this.timer = null; }
       if (this.decoderPtr) {
+        // opus_decoder_destroy() 内部已经释放解码器指针，不能再调用 free，否则会重复释放并破坏 WASM 堆。
         this.exports.l(this.decoderPtr);
-        this.exports.m(this.decoderPtr);
         this.decoderPtr = 0;
       }
       for (const ptr of this.allocations) this.exports.m(ptr);

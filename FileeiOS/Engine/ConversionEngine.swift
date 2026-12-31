@@ -126,7 +126,9 @@ enum ConversionEngine {
         }
         // 按用户设置的采样率优先；仅在「解码失败」类错误时换一个采样率重试（最多 1 次），
         // 引擎无响应/格式不支持属于确定性错误，重试无意义，直接报错。
-        var rates = [settings.audSampleRate, 24000, 16000]
+        // OPUS 的采样率由文件头决定，换采样率重试只会把同一错误再跑一遍。
+        let isOpus = data.starts(with: Data("#!OPUS_RAW_V1".utf8))
+        var rates = isOpus ? [settings.audSampleRate] : [settings.audSampleRate, 24000, 16000]
         var seen = Set<Int>()
         rates = rates.filter { seen.insert($0).inserted }
 

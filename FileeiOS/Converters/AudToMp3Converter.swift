@@ -351,14 +351,18 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
                         let duration = (dict["durationMs"] as? NSNumber)?.intValue ?? 0
                         return (duration, data)
                     }
-                    channelErrors.append("通道A返回空 MP3")
+                    throw EngineError.invalidResponse("引擎返回空 MP3")
                 } else {
+                    // 已收到引擎的结构化失败结果，说明通信正常；同一输入立即重试只会重复解码并增加内存峰值。
                     let message = dict["error"] as? String ?? "未知 JS 异常"
-                    channelErrors.append("通道A：\(message)")
+                    throw EngineError.invalidResponse(message)
                 }
             } else {
                 channelErrors.append("通道A返回结构异常")
             }
+        } catch let error as EngineError {
+            // 超时或已拿到引擎返回的结构化错误时，主任务可能仍在运行；不能再启动同一文件的第二份解码。
+            throw error
         } catch {
             channelErrors.append("通道A：\(Self.describeError(error))")
         }
@@ -445,18 +449,23 @@ final class AudToMp3Converter: NSObject, WKScriptMessageHandler {
         skipFrames: Int
     ) async throws -> (durationMs: Int, mp3: Data) {
         let callId = UUID().uuidString
-        func jsonString(_ value: Any) -> String {
-            // 必须逐个编码后展开成逗号分隔参数；整包成数组会把 JS 调用变成单参数，导致任务永远无法被查到。
-            String(data: try! JSONSerialization.data(withJSONObject: value), encoding: .utf8)!
+        func jsonString(_ value: Any) throws -> String {
+            // iOS/macOS 的 JSONSerialization 默认拒绝顶层字符串和数字。
+            // 必须允许 fragments，且不能使用 try!：通信降级绝不能把可恢复错误变成 App 闪退。
+            let data = try JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed])
+            guard let text = String(data: data, encoding: .utf8) else {
+                throw EngineError.invalidResponse("无法编码 JavaScript 调用参数")
+            }
+            return text
         }
-        let argsJson = [
+        let argsJson = try [
             jsonString(callId),
             jsonString(b64),
             jsonString(sampleRate),
             jsonString(bitrate),
             jsonString(skipFrames)
         ].joined(separator: ",")
-        let callIdJson = jsonString(callId)
+        let callIdJson = try jsonString(callId)
         guard let started = try? await wv.evaluateJavaScript("window.audToMp3Start(\(argsJson)); true;"),
               (started as? NSNumber)?.boolValue == true else {
             throw EngineError.invalidResponse("无法启动转码任务")
